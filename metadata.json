@@ -1,0 +1,6 @@
+{
+  "name": "Paperwing Studio",
+  "description": "A five-stage story-to-video illustration pipeline in the hand-painted tissue-paper collage style of The Very Hungry Caterpillar, with bilingual narration, acoustic scoring, and four pilot stories.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

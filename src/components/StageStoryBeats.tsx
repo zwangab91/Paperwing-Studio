@@ -1,0 +1,406 @@
+import { ArrowRight, Loader2, Plus, Trash2, Wand2 } from 'lucide-react';
+import { useState } from 'react';
+import type { StoryLanguage, StoryProject, StoryScene } from '../types/studio';
+import { requestStoryboard } from '../utils/apiClient';
+
+interface StageStoryBeatsProps {
+  project: StoryProject;
+  onUpdateProject: (updater: (prev: StoryProject) => StoryProject) => void;
+  onNextStage: () => void;
+}
+
+export function StageStoryBeats({ project, onUpdateProject, onNextStage }: StageStoryBeatsProps) {
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleGenerateStoryboard = async () => {
+    setError(null);
+    setIsGenerating(true);
+    try {
+      const result = await requestStoryboard({
+        title: project.title,
+        nativeTitle: project.nativeTitle,
+        language: project.language,
+        sourceText: project.sourceText,
+        targetSceneCount: project.targetSceneCount,
+      });
+
+      const nextScenes: StoryScene[] = result.scenes.map((scene, idx) => ({
+        id: `${project.id}-s-${Date.now()}-${idx + 1}`,
+        index: idx + 1,
+        title: scene.title,
+        narrationText: scene.narrationText,
+        captionEn: scene.captionEn,
+        captionZh: scene.captionZh,
+        visualPrompt: scene.visualPrompt,
+        motionPrompt: scene.motionPrompt,
+        backgroundTone:
+          scene.backgroundTone === 'moonlit-indigo' || scene.backgroundTone === 'warm-dusk'
+            ? scene.backgroundTone
+            : 'daylight-paper',
+        durationSec: Math.max(4, Math.min(10, Number(scene.durationSec) || 6)),
+        keyframeStatus: 'idle',
+        videoStatus: 'idle',
+        motionMode: 'cutout-2d',
+        narrationStatus: 'idle',
+      }));
+
+      onUpdateProject((prev) => ({
+        ...prev,
+        musicPrompt: result.musicPrompt || prev.musicPrompt,
+        styleProfile: {
+          ...prev.styleProfile,
+          characterBible: result.characterBible || prev.styleProfile.characterBible,
+          styleNotes: result.styleNotes || prev.styleProfile.styleNotes,
+          palette: result.palette?.length ? result.palette.slice(0, 5) : prev.styleProfile.palette,
+        },
+        scenes: nextScenes,
+        updatedAt: Date.now(),
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate storyboard.');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const updateScene = (sceneId: string, patch: Partial<StoryScene>) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) => (s.id === sceneId ? { ...s, ...patch } : s)),
+      updatedAt: Date.now(),
+    }));
+  };
+
+  const addScene = () => {
+    onUpdateProject((prev) => {
+      const nextIndex = prev.scenes.length + 1;
+      const newScene: StoryScene = {
+        id: `${prev.id}-custom-${Date.now()}`,
+        index: nextIndex,
+        title: `Scene ${nextIndex}`,
+        narrationText: '',
+        captionEn: '',
+        captionZh: '',
+        visualPrompt: '',
+        motionPrompt: 'Gentle 2D paper-cutout stop-motion animation.',
+        backgroundTone: 'daylight-paper',
+        durationSec: 6,
+        keyframeStatus: 'idle',
+        videoStatus: 'idle',
+        motionMode: 'cutout-2d',
+        narrationStatus: 'idle',
+      };
+      return {
+        ...prev,
+        scenes: [...prev.scenes, newScene],
+        updatedAt: Date.now(),
+      };
+    });
+  };
+
+  const removeScene = (sceneId: string) => {
+    onUpdateProject((prev) => {
+      if (prev.scenes.length <= 1) return prev;
+      const remaining = prev.scenes
+        .filter((s) => s.id !== sceneId)
+        .map((s, idx) => ({ ...s, index: idx + 1 }));
+      return { ...prev, scenes: remaining, updatedAt: Date.now() };
+    });
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Stage header */}
+      <div className="flex flex-col gap-4 border-b border-[#E4E1DA] pb-6 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-1">
+          <p className="font-mono text-xs text-[#57534E] tabular-nums">Stage 01</p>
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-[#18181B]">
+            Story & Beat Breakdown
+          </h1>
+          <p className="text-sm text-[#57534E]">
+            Edit the source story, generate a structured Eric Carle collage beat board, and refine bilingual captions.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onNextStage}
+          className="inline-flex items-center gap-2 rounded-lg border border-[#E4E1DA] bg-white px-4 py-2 text-sm font-medium text-[#18181B] hover:bg-[#F2F0EB] whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          Next: Collage Style
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Source Story Editor */}
+      <section className="rounded-2xl border border-[#E4E1DA] bg-white p-6 space-y-5">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+          <div className="md:col-span-5 space-y-1.5">
+            <label htmlFor="edit-native-title" className="block text-xs font-medium text-[#57534E]">
+              Display Title
+            </label>
+            <input
+              id="edit-native-title"
+              type="text"
+              value={project.nativeTitle}
+              onChange={(e) =>
+                onUpdateProject((prev) => ({
+                  ...prev,
+                  nativeTitle: e.target.value,
+                  title: prev.language === 'en' ? e.target.value : prev.title,
+                  updatedAt: Date.now(),
+                }))
+              }
+              className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-sm font-medium text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <div className="md:col-span-4 space-y-1.5">
+            <span className="block text-xs font-medium text-[#57534E]">Native Narration Language</span>
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#F2F0EB] p-1">
+              {(['en', 'zh'] as StoryLanguage[]).map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  onClick={() =>
+                    onUpdateProject((prev) => ({ ...prev, language: lang, updatedAt: Date.now() }))
+                  }
+                  className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    project.language === lang
+                      ? 'bg-white text-[#18181B] shadow-xs'
+                      : 'text-[#57534E] hover:text-[#18181B]'
+                  }`}
+                >
+                  {lang === 'en' ? 'English' : '中文 (Mandarin)'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="md:col-span-3 space-y-1.5">
+            <span className="block text-xs font-medium text-[#57534E]">Target Beats</span>
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#F2F0EB] p-1">
+              {[4, 5, 6].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() =>
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      targetSceneCount: n,
+                      updatedAt: Date.now(),
+                    }))
+                  }
+                  className={`rounded-md py-1.5 font-mono text-xs font-medium tabular-nums transition-colors cursor-pointer ${
+                    project.targetSceneCount === n
+                      ? 'bg-white text-[#18181B] shadow-xs'
+                      : 'text-[#57534E] hover:text-[#18181B]'
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="source-story-text" className="block text-xs font-medium text-[#57534E]">
+            Source Story Manuscript
+          </label>
+          <textarea
+            id="source-story-text"
+            rows={4}
+            value={project.sourceText}
+            onChange={(e) =>
+              onUpdateProject((prev) => ({
+                ...prev,
+                sourceText: e.target.value,
+                updatedAt: Date.now(),
+              }))
+            }
+            className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3.5 py-2.5 text-sm leading-relaxed text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+          <p className="text-xs text-[#57534E]">
+            Re-running the Story Director replaces the beats below and updates character notes and palette suggestions.
+          </p>
+          <button
+            type="button"
+            disabled={isGenerating || !project.sourceText.trim()}
+            onClick={handleGenerateStoryboard}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#D63A2A] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#B92E20] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {isGenerating ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Wand2 className="h-4 w-4" />
+            )}
+            {isGenerating ? 'Generating Storyboard...' : 'Generate Storyboard'}
+          </button>
+        </div>
+
+        {error && (
+          <div className="rounded-lg border border-[#D63A2A]/30 bg-[#D63A2A]/5 px-4 py-3 text-xs text-[#D63A2A]">
+            {error}
+          </div>
+        )}
+      </section>
+
+      {/* Editable Scene Beats */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-[#18181B]">
+              Scene Storyboard
+            </h2>
+            <p className="text-xs text-[#57534E] tabular-nums">
+              {project.scenes.length} illustrated beats · all scripts and collage prompts editable inline
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={addScene}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E1DA] bg-white px-3.5 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#F2F0EB] cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Beat
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          {project.scenes.map((scene) => (
+            <div
+              key={scene.id}
+              className="rounded-2xl border border-[#E4E1DA] bg-white p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E1DA] pb-3">
+                <div className="flex items-center gap-3 flex-1 min-w-[220px]">
+                  <span className="font-mono text-xs font-medium text-[#D63A2A] tabular-nums">
+                    0{scene.index}
+                  </span>
+                  <input
+                    type="text"
+                    value={scene.title}
+                    onChange={(e) => updateScene(scene.id, { title: e.target.value })}
+                    aria-label={`Scene ${scene.index} title`}
+                    className="flex-1 bg-transparent font-display text-base font-semibold text-[#18181B] focus:outline-none border-b border-transparent focus:border-[#18181B]/30 pb-0.5"
+                  />
+                </div>
+
+                <div className="flex items-center gap-3 text-xs text-[#57534E]">
+                  <select
+                    value={scene.backgroundTone}
+                    onChange={(e) =>
+                      updateScene(scene.id, {
+                        backgroundTone: e.target.value as StoryScene['backgroundTone'],
+                      })
+                    }
+                    aria-label={`Scene ${scene.index} paper backdrop`}
+                    className="rounded-md border border-[#E4E1DA] bg-[#FAFAF8] px-2.5 py-1 text-xs text-[#18181B]"
+                  >
+                    <option value="daylight-paper">Archival Cream Paper</option>
+                    <option value="moonlit-indigo">Moonlit Indigo Paper</option>
+                    <option value="warm-dusk">Warm Dusk Wash</option>
+                  </select>
+
+                  <label className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                    <input
+                      type="number"
+                      min={4}
+                      max={12}
+                      value={scene.durationSec}
+                      onChange={(e) =>
+                        updateScene(scene.id, {
+                          durationSec: Math.max(4, Math.min(12, Number(e.target.value) || 6)),
+                        })
+                      }
+                      className="w-12 rounded-md border border-[#E4E1DA] bg-[#FAFAF8] px-2 py-1 text-right text-xs text-[#18181B]"
+                    />
+                    <span>s</span>
+                  </label>
+
+                  {project.scenes.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removeScene(scene.id)}
+                      className="p-1 text-[#57534E] hover:text-[#D63A2A] cursor-pointer"
+                      aria-label={`Remove scene ${scene.index}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-[#57534E]">
+                      Narration Script ({project.language === 'zh' ? '中文' : 'English'})
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={scene.narrationText}
+                      onChange={(e) => updateScene(scene.id, { narrationText: e.target.value })}
+                      className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <label className="block text-xs font-medium text-[#57534E]">English Caption</label>
+                      <input
+                        type="text"
+                        value={scene.captionEn}
+                        onChange={(e) => updateScene(scene.id, { captionEn: e.target.value })}
+                        className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-xs font-medium text-[#57534E]">Chinese Caption (中文)</label>
+                      <input
+                        type="text"
+                        value={scene.captionZh}
+                        onChange={(e) => updateScene(scene.id, { captionZh: e.target.value })}
+                        className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-[#57534E]">
+                      Collage Illustration Prompt (Visual Direction)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={scene.visualPrompt}
+                      onChange={(e) => updateScene(scene.id, { visualPrompt: e.target.value })}
+                      className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-xs leading-relaxed text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-[#57534E]">
+                      Cutout Animation Choreography
+                    </label>
+                    <input
+                      type="text"
+                      value={scene.motionPrompt}
+                      onChange={(e) => updateScene(scene.id, { motionPrompt: e.target.value })}
+                      className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

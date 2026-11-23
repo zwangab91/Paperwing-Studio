@@ -1,0 +1,254 @@
+import { useEffect, useMemo, useState } from 'react';
+import { CustomStoryModal } from './components/CustomStoryModal';
+import { PilotGallery } from './components/PilotGallery';
+import { PipelineRail } from './components/PipelineRail';
+import { StageKeyframes } from './components/StageKeyframes';
+import { StageMotionAudio } from './components/StageMotionAudio';
+import { StageScreeningRoom } from './components/StageScreeningRoom';
+import { StageStoryBeats } from './components/StageStoryBeats';
+import { StageStyleBible } from './components/StageStyleBible';
+import { TopBar } from './components/TopBar';
+import { createInitialPilotProjects } from './data/pilotStories';
+import type { StageId, StoryLanguage, StoryProject } from './types/studio';
+import {
+  deleteProjectFromDb,
+  loadSavedProjects,
+  saveProjectToDb,
+} from './utils/projectStorage';
+
+export default function App() {
+  const [projects, setProjects] = useState<StoryProject[]>(() => createInitialPilotProjects());
+  const [activeProjectId, setActiveProjectId] = useState<string>('pilot-caterpillar');
+  const [activeView, setActiveView] = useState<'gallery' | 'workspace'>('gallery');
+  const [activeStage, setActiveStage] = useState<StageId>('story');
+  const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+
+  // Hydrate persisted projects from IndexedDB on mount
+  useEffect(() => {
+    let mounted = true;
+    loadSavedProjects().then((saved) => {
+      if (!mounted || saved.length === 0) return;
+      setProjects((defaults) => {
+        const savedById = new Map(saved.map((p) => [p.id, p]));
+        const mergedPilots = defaults.map((def) => {
+          const existing = savedById.get(def.id);
+          if (!existing) return def;
+          // Preserve fresh pilot cover image path in case build regenerated assets
+          return {
+            ...existing,
+            coverImage: def.coverImage,
+          };
+        });
+        const customSaved = saved
+          .filter((p) => !p.isPilot)
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+        return [...mergedPilots, ...customSaved];
+      });
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) || projects[0],
+    [projects, activeProjectId]
+  );
+
+  const handleUpdateActiveProject = (updater: (prev: StoryProject) => StoryProject) => {
+    setProjects((prevList) =>
+      prevList.map((proj) => {
+        if (proj.id !== activeProject.id) return proj;
+        const updated = updater(proj);
+        void saveProjectToDb(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleOpenProject = (projectId: string, stage: StageId = 'story') => {
+    setActiveProjectId(projectId);
+    setActiveStage(stage);
+    setActiveView('workspace');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleCreateCustomStory = (input: {
+    title: string;
+    nativeTitle: string;
+    language: StoryLanguage;
+    sourceText: string;
+    targetSceneCount: number;
+  }) => {
+    const id = `custom-${Date.now()}`;
+    const slug = input.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'custom-story';
+
+    const newProject: StoryProject = {
+      id,
+      slug,
+      title: input.title,
+      nativeTitle: input.nativeTitle,
+      subtitle: 'Custom story pipeline',
+      language: input.language,
+      isPilot: false,
+      coverImage: '',
+      sourceText: input.sourceText,
+      targetSceneCount: input.targetSceneCount,
+      voiceName: input.language === 'zh' ? 'Kore' : 'Zephyr',
+      imageQuality: 'standard',
+      videoClipDuration: '5s',
+      styleProfile: {
+        paperTexture: 'rich-acrylic',
+        edgeStyle: 'crisp-scissor',
+        backdropStyle: 'archival-cream',
+        characterBible:
+          'Characters constructed from bold, overlapping hand-painted acrylic tissue-paper cutouts with visible brush grain, sponge mottling, and crisp scissor-cut paper silhouettes.',
+        palette: [
+          { name: 'Cinnabar Red', hex: '#D63A2A', usage: 'Hero focal accents' },
+          { name: 'Meadow Green', hex: '#2E8B57', usage: 'Foliage and organic forms' },
+          { name: 'Sunburst Ochre', hex: '#F2B705', usage: 'Warm light and highlights' },
+          { name: 'Indigo Wash', hex: '#1E3A5F', usage: 'Sky, water, and night shadows' },
+          { name: 'Warm Sienna', hex: '#A95C32', usage: 'Earth, wood, and pathways' },
+        ],
+        styleNotes:
+          'Use clean archival cream-white paper backgrounds with luminous translucent tissue overlaps and zero 3D CGI rendering.',
+      },
+      referenceSheetStatus: 'idle',
+      musicPrompt:
+        input.language === 'zh'
+          ? 'Gentle poetic storybook chamber music with soft Chinese guzheng, warm flute, and wooden glockenspiel, no vocals, 30 seconds loopable.'
+          : 'Gentle acoustic children storybook chamber score with wooden glockenspiel, warm clarinet, and soft pizzicato strings, no vocals, 30 seconds loopable.',
+      musicStatus: 'idle',
+      musicVolume: 0.28,
+      captionMode: 'bilingual',
+      updatedAt: Date.now(),
+      scenes: [
+        {
+          id: `${id}-s1`,
+          index: 1,
+          title: 'Opening Scene',
+          narrationText: input.sourceText.slice(0, 140),
+          captionEn: input.language === 'en' ? input.sourceText.slice(0, 140) : '',
+          captionZh: input.language === 'zh' ? input.sourceText.slice(0, 140) : '',
+          visualPrompt: `Opening picture-book collage scene introducing "${input.title}" in hand-painted acrylic tissue-paper cutouts on clean archival cream paper.`,
+          motionPrompt: 'Gentle 2D paper-cutout stop-motion animation.',
+          backgroundTone: 'daylight-paper',
+          durationSec: 6,
+          keyframeStatus: 'idle',
+          videoStatus: 'idle',
+          motionMode: 'cutout-2d',
+          narrationStatus: 'idle',
+        },
+      ],
+    };
+
+    setProjects((prev) => [...prev, newProject]);
+    void saveProjectToDb(newProject);
+    handleOpenProject(id, 'story');
+  };
+
+  const handleDeleteCustomProject = (projectId: string) => {
+    setProjects((prev) => prev.filter((p) => p.id !== projectId));
+    void deleteProjectFromDb(projectId);
+    if (activeProjectId === projectId) {
+      setActiveProjectId('pilot-caterpillar');
+    }
+  };
+
+  const handleResetPilot = (projectId: string) => {
+    const freshPilots = createInitialPilotProjects();
+    const fresh = freshPilots.find((p) => p.id === projectId);
+    if (!fresh) return;
+    setProjects((prev) => prev.map((p) => (p.id === projectId ? fresh : p)));
+    void deleteProjectFromDb(projectId);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FAFAF8] text-[#18181B] flex flex-col">
+      <TopBar
+        activeView={activeView}
+        activeStage={activeStage}
+        onSelectGallery={() => setActiveView('gallery')}
+        onSelectStage={(stage) => {
+          setActiveStage(stage);
+          setActiveView('workspace');
+        }}
+        onOpenNewStory={() => setIsNewModalOpen(true)}
+      />
+
+      {activeView === 'gallery' ? (
+        <PilotGallery
+          projects={projects}
+          activeProjectId={activeProject.id}
+          onOpenProject={(id) => handleOpenProject(id, 'story')}
+          onOpenScreening={(id) => handleOpenProject(id, 'screening')}
+          onOpenNewStory={() => setIsNewModalOpen(true)}
+          onDeleteCustomProject={handleDeleteCustomProject}
+        />
+      ) : (
+        <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col lg:flex-row">
+          <PipelineRail
+            projects={projects}
+            activeProject={activeProject}
+            activeStage={activeStage}
+            onSelectProject={(id) => setActiveProjectId(id)}
+            onSelectStage={(stage) => setActiveStage(stage)}
+            onResetPilot={handleResetPilot}
+          />
+
+          <main className="flex-1 min-w-0 px-6 py-8 lg:px-10 lg:py-10">
+            {activeStage === 'story' && (
+              <StageStoryBeats
+                project={activeProject}
+                onUpdateProject={handleUpdateActiveProject}
+                onNextStage={() => setActiveStage('style')}
+              />
+            )}
+
+            {activeStage === 'style' && (
+              <StageStyleBible
+                project={activeProject}
+                onUpdateProject={handleUpdateActiveProject}
+                onNextStage={() => setActiveStage('keyframes')}
+              />
+            )}
+
+            {activeStage === 'keyframes' && (
+              <StageKeyframes
+                project={activeProject}
+                onUpdateProject={handleUpdateActiveProject}
+                onGoToStyle={() => setActiveStage('style')}
+                onNextStage={() => setActiveStage('motion')}
+              />
+            )}
+
+            {activeStage === 'motion' && (
+              <StageMotionAudio
+                project={activeProject}
+                onUpdateProject={handleUpdateActiveProject}
+                onNextStage={() => setActiveStage('screening')}
+              />
+            )}
+
+            {activeStage === 'screening' && (
+              <StageScreeningRoom
+                project={activeProject}
+                onUpdateProject={handleUpdateActiveProject}
+                onJumpToStage={(stage) => setActiveStage(stage)}
+              />
+            )}
+          </main>
+        </div>
+      )}
+
+      <CustomStoryModal
+        isOpen={isNewModalOpen}
+        onClose={() => setIsNewModalOpen(false)}
+        onCreate={handleCreateCustomStory}
+      />
+    </div>
+  );
+}

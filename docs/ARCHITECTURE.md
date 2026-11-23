@@ -1,10 +1,10 @@
-# Paperwing Studio — Implementation Plan & Pipeline Design
+# Paperwing Studio — Architecture & Pipeline Design
 
 A guided, five-stage creative studio that transforms any story into narrated, acoustically scored video illustrations crafted in the hand-painted tissue-paper collage animation style of *The Very Hungry Caterpillar* (inspired by Eric Carle’s picture-book craft and the 1993 Illuminated Films adaptation), pre-loaded with four bilingual pilot benchmark stories.
 
 ---
 
-## 1. Overview & Core Concept
+## 1. Overview & Core Product Requirements
 
 - **What It Does**: Paperwing Studio operationalizes the craft of Eric Carle’s *The Very Hungry Caterpillar* animated adaptation—hand-painted acrylic tissue paper, sponge and comb brushwork textures, crisp scissor-cut paper edges, layered translucent overlaps on clean archival paper backdrops, gentle multi-plane cutout stop-motion movement, warm narration, and light acoustic chamber scoring—into a repeatable, inspectable story-to-video pipeline.
 - **Pilot Benchmark Suite**: Ships ready to test and compare with four complete pilot stories spanning Western fables and classical Chinese mythology:
@@ -13,17 +13,24 @@ A guided, five-stage creative studio that transforms any story into narrated, ac
   3. **精卫填海 (Jingwei Fills the Sea)** *(ZH)* — Emperor Yan’s daughter reborn as the crimson-beaked Jingwei bird carrying painted twigs and pebbles across an indigo brushstroke sea.
   4. **夸父逐日 (Kuafu Chases the Sun)** *(ZH)* — giant Kuafu striding across paper-cut mountain ridges in pursuit of a blazing collage sun, ending in a blooming peach-blossom grove.
   - Users can also author or paste **any custom story** (English or Chinese) to run through the exact same pipeline.
+- **Core Product Specifications**:
+  - **Hybrid Motion Strategy**: Every scene receives a consistent Eric Carle tissue-paper collage keyframe that plays immediately in a smooth 2D paper-cutout motion preview, and can be upgraded individually or in batch into true AI-animated video clips.
+  - **Guided Stage-by-Stage Control**: Five inspectable pipeline stages with inline prompt/script editing and per-scene regeneration rather than an opaque one-click black box.
+  - **Voiceover + Acoustic Soundtrack**: Language-matched storyteller narration layered over a gentle, automatically ducked instrumental acoustic chamber soundtrack.
+  - **Bilingual Captioning**: Native-language narration (`English` for Western tales, `Mandarin Chinese` for Chinese myths) paired with live toggleable on-screen captions (`Bilingual`, `Native`, `English`, `中文`, `Off`).
 - **Target Audience & Value**: Creative directors, children’s book illustrators, educators, and generative video researchers who need cross-scene visual consistency, editable intermediate artifacts, and deterministic multi-modal assembly rather than disconnected single-prompt video clips.
 
 ---
 
-## 2. Pipeline Design & Stage Walkthrough
+## 2. End-to-End User Flow & Five-Stage Pipeline
 
-Paperwing Studio splits story-to-video synthesis into **five inspectable stages** so creative decisions can be refined before committing expensive video rendering:
+### Zero-State Entry — Pilot Gallery & Custom Story Creation
+- Opens onto an editorial workspace presenting the four pilot benchmark stories—each illustrated with bespoke pre-generated 16:9 Eric Carle tissue-paper collage cover art, native/English titles, 5-color paper swatch strips, and unboxed completion progress (`language · scenes · art · AI clips · voiceovers`).
+- Users can jump directly into any pilot’s pipeline (**Open Pipeline**), launch an instant cinema preview (**Preview**), or open **New Custom Story** to paste a custom English or Chinese manuscript, choose a target beat count (`4`, `5`, or `6`), and initialize a fresh project saved locally in IndexedDB.
 
 ### Stage 01 — Story & Beat Breakdown
-- Accepts any pilot story or custom manuscript (English or Mandarin Chinese) and a target beat count (`4`, `5`, or `6`).
-- Invokes `gemini-4-hydrogen` with a strict JSON `responseSchema` to produce:
+- Accepts any pilot story or custom manuscript (English or Mandarin Chinese) and target beat count (`4`–`6`).
+- Invokes `gemini-4-hydrogen` with a strict JSON `responseSchema` to generate:
   - Scene-by-scene native narration (`narrationText`)
   - Paired bilingual subtitles (`captionEn` and `captionZh`)
   - Concrete English collage illustration prompts (`visualPrompt`)
@@ -38,7 +45,7 @@ Paperwing Studio splits story-to-video synthesis into **five inspectable stages*
   - **Cutout Edge Style**: `crisp-scissor` | `hand-torn-deckle`
   - **Backdrop Board**: `archival-cream` | `painted-wash` | `storybook-mixed`
   - **Character Cutout Construction Guide** (`characterBible`) + 5 editable pigment swatches (`name`, `hex`, `usage`).
-- Generates a **16:9 Master Character & Paper Swatch Reference Sheet** (`gemini-3.1-flash-lite-image` or `gemini-nano-banana-2.1`) depicting the protagonist(s), signature props, and five painted acrylic paper texture swatches on archival board.
+- Generates a **16:9 Master Character & Paper Swatch Reference Sheet** (`gemini-3.1-flash-lite-image` or `gemini-nano-banana-2.1`) depicting the protagonist(s), signature props, and five painted acrylic paper texture swatches on archival board, with direct plate download.
 
 ### Stage 03 — Reference-Anchored Scene Keyframes
 - Generates 16:9 collage plates per beat (individually or via a sequential, cancellable batch queue).
@@ -56,31 +63,34 @@ Paperwing Studio splits story-to-video synthesis into **five inspectable stages*
 - Plays all scenes sequentially on a `1280×720` (`16:9`) HTML5 `<canvas>` compositor, seamlessly blending AI-rendered `<video>` clips and 2D cutout-animated keyframes.
 - Synchronizes per-scene WAV narration and loops the acoustic MP3 soundtrack with **automatic volume ducking** (`45%` of set music level while narration is active).
 - Renders gallery-grade captions over a measured contrast scrim with live toggles: `Bilingual`, `Native`, `English`, `中文`, or `Off`.
-- Exports the finished film directly from the browser as `<story-slug>-paperwing-collage.webm` via `canvas.captureStream(30)` + Web Audio `MediaStreamAudioDestinationNode` + `MediaRecorder` (`VP9/Opus` or `VP8/Opus`).
+- Exports the finished film directly from the browser as `<story-slug>-paperwing-collage.webm` via `canvas.captureStream(30)` + Web Audio `MediaStreamAudioDestinationNode` + `MediaRecorder` (`VP9/Opus` or `VP8/Opus`) with live progress and cancel support.
 
 ---
 
-## 3. Key Product & Engineering Decisions
+## 3. Key Architectural Decisions & Trade-Offs
 
 ### Decision 1: Reference-Anchored Two-Step Visual Generation (`Style Sheet → Keyframes → Image-to-Video`)
 - **Chosen Approach**: Generate a shared Character & Painted-Paper Swatch Sheet in Stage 2, inject it as a multimodal reference when generating every scene keyframe in Stage 3, and animate approved keyframes via image-to-video in Stage 4.
-- **Why**: Direct text-to-video across 5–6 scenes causes severe character drift and style collapse (sliding into 3D CGI or flat digital vectors). Anchoring scenes to reference-locked painted tissue-paper plates keeps Eric Carle’s materiality and character geometry coherent from beat 1 to the finale.
+- **Why**: Keeps Eric Carle’s painted acrylic grain, scissor-cut paper silhouettes, and character proportions coherent from beat 1 to the finale.
+- **Alternatives Considered**: Pure text-to-video per scene — rejected because direct text-to-video across 5–6 beats suffers from severe character drift and style collapse into 3D CGI or flat digital vectors.
 
 ### Decision 2: Hybrid 2D Cutout Preview + On-Demand AI Video Rendering
-- **Chosen Approach**: Make every keyframe immediately animated in a real-time 2D cutout canvas while allowing selective or batch AI video rendering via `gemini-omni-1.2-flash`.
-- **Why**: AI video rendering takes ~40–90 seconds per clip and consumes paid quota. Separating fast storyboard/collage/narration iteration from final AI video rendering creates a practical creative loop.
+- **Chosen Approach**: Make every generated keyframe immediately animated in a real-time 2D cutout canvas while allowing selective or batch AI video rendering via `gemini-omni-1.2-flash`.
+- **Why**: AI video rendering takes ~40–90 seconds per clip and consumes paid quota. Separating fast storyboard/collage/narration iteration from final AI video rendering creates a responsive creative workflow.
+- **Alternatives Considered**: Blocking the Screening Room until every scene completes AI video generation — rejected due to slow iteration loops when refining scripts or artwork.
 
 ### Decision 3: Client-Side Cinema Assembly & IndexedDB Media Persistence
-- **Chosen Approach**: Store `StoryProject` metadata and generated media assets (base64 plates, MP4 clips, WAV voiceovers, MP3 music) in browser IndexedDB (`paperwing-studio-db`), and stitch/export final `.webm` films client-side using Canvas + Web Audio `MediaRecorder`.
-- **Why**: Avoids server-side FFmpeg binary dependencies and disk cleanup complexity, enables instant scrubbing and live caption toggling, and preserves generated work across page refreshes without requiring user authentication.
+- **Chosen Approach**: Persist `StoryProject` metadata and large generated media assets (base64 plates, MP4 clips, WAV voiceovers, MP3 soundtrack) in browser IndexedDB (`paperwing-studio-db`), and stitch/export final `.webm` films client-side using Canvas + Web Audio `MediaRecorder`.
+- **Why**: Keeps playback instant and scrubbable, mixes narration with real-time music ducking and burned-in optional bilingual subtitles, and survives page refreshes without requiring user sign-in or server disk management.
+- **Alternatives Considered**: Server-side FFmpeg transcoding — rejected to avoid native binary deployment dependencies and server-side temporary file overhead.
 
 ### Decision 4: Language-Aware Prompting & Native Voiceover Pairing
 - **Chosen Approach**: Compile visual and motion prompts in richly structured English (maximizing Eric Carle material fidelity across image and video models) while keeping narration scripts and captions faithful to each story’s native language (`EN` or `ZH`) with paired bilingual translations.
-- **Why**: Keeps *精卫填海* and *夸父逐日* lyrical and idiomatic in Mandarin Chinese while ensuring crisp tissue-paper collage consistency and accessible bilingual captions.
+- **Why**: Keeps *精卫填海* and *夸父逐日* lyrical and idiomatic in Mandarin Chinese while ensuring crisp tissue-paper collage consistency and readable bilingual subtitles.
 
 ### Decision 5: Server-Only Gemini SDK with `v1beta` Routing
-- **Chosen Approach**: Keep all `@google/genai` calls strictly on the Express backend (`process.env.GEMINI_API_KEY`), route Interactions API (`gemini-omni-1.2-flash`) and preview music (`lyria-3-clip-preview`) explicitly through `apiVersion: 'v1beta'` (plus `api_version: 'v1beta'` on `ai.interactions.create`), and wrap standard routes with automatic `v1beta`/`v1` fallback.
-- **Why**: `@google/genai` `3.x` defaults to `v1`, while Omni video and preview audio/image capabilities are served on `v1beta`. Explicit `v1beta` routing prevents `404` model version mismatches while keeping API credentials off the client.
+- **Chosen Approach**: Execute all `@google/genai` SDK calls strictly on the Express backend using `process.env.GEMINI_API_KEY`, route Interactions API (`gemini-omni-1.2-flash`) and preview music (`lyria-3-clip-preview`) explicitly through `apiVersion: 'v1beta'` (plus `api_version: 'v1beta'` on `ai.interactions.create`), and wrap standard routes with automatic `v1beta`/`v1` fallback.
+- **Why**: `@google/genai` `3.x` defaults to `v1`, while Omni video and preview audio/image capabilities are served on `v1beta`. Explicit `v1beta` routing prevents `404` version mismatches while keeping API credentials off the browser.
 
 ---
 
@@ -139,7 +149,7 @@ Every visual generation call (Stage 2 Reference Sheet and Stage 3 Scene Keyframe
 4. **Character & Pigment Lock**: Injects the story’s `characterBible` and exact 5-color swatch hex/usage mappings.
 5. **Negative Constraints**: Strictly excludes 3D CGI, glossy plastic shading, digital airbrush gradients, photographic realism, embedded text, letters, and watermarks.
 
-### REST API Contract
+### REST API & Model Matrix
 
 | Endpoint | Model | API Version | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -154,12 +164,21 @@ Every visual generation call (Stage 2 Reference Sheet and Stage 3 Scene Keyframe
 ### Core Data Model
 
 - **`StoryProject`** (`src/types/studio.ts`): Holds `id`, `slug`, `title`, `nativeTitle`, `language` (`'en' | 'zh'`), `isPilot`, `coverImage`, `sourceText`, `targetSceneCount`, `voiceName`, `imageQuality`, `videoClipDuration`, `styleProfile`, `referenceSheetImage`, `musicPrompt`, `musicAudio`, `musicVolume`, `captionMode`, and `scenes: StoryScene[]`.
-- **`StoryScene`**: Holds `id`, `index`, `title`, `narrationText`, `captionEn`, `captionZh`, `visualPrompt`, `motionPrompt`, `backgroundTone`, `durationSec`, `keyframeImage`, `videoClipUrl`, `videoInteractionId`, `motionMode` (`'cutout-2d' | 'ai-video'`), `narrationAudio`, `narrationDurationSec`, and independent per-asset status/error flags.
+- **`StoryScene`**: Holds `id`, `index`, `title`, `narrationText`, `captionEn`, `captionZh`, `visualPrompt`, `motionPrompt`, `backgroundTone`, `durationSec`, `keyframeImage`, `videoClipUrl`, `videoInteractionId`, `motionMode` (`'cutout-2d' | 'ai-video'`), `narrationAudio`, `narrationDurationSec`, and independent per-asset status/error flags (`idle | generating | ready | error`).
+
+### Interactive Component & State Mapping
+
+- **Pilot Switcher & Custom Story Modal**: Switching stories loads the project from IndexedDB (falling back to pre-authored pilot templates with pre-generated collage covers); resetting a pilot restores its clean template. Submitting a custom story creates a new `StoryProject`, persists it, and navigates directly to Stage 1.
+- **Stage 1 Beat Editor**: Triggering **Generate Storyboard** calls `POST /api/pipeline/storyboard` and hydrates editable beat cards, palette swatches, character bible, and music prompt; inline edits persist immediately to IndexedDB.
+- **Stage 2 Style Bible**: Updating paper texture, edge style, backdrop board, character notes, or swatch hex/usage mutates `styleProfile`; clicking **Generate Reference Sheet** calls `POST /api/pipeline/style-sheet` and locks the returned plate for Stage 3.
+- **Stage 3 Keyframe Workbench**: **Generate Missing** / **Regenerate All** runs an `AbortController`-backed sequential queue with cancel support; per-card generation sends that beat’s prompt plus the Stage 2 reference sheet to `POST /api/pipeline/keyframe` and supports fullscreen lightbox inspection.
+- **Stage 4 Motion & Audio Studio**: Each scene provides a hybrid motion switch (`2D Cutout Motion` | `AI Video Clip`), **Render AI Video** (`POST /api/pipeline/animate`), and **Generate Voiceover** (`POST /api/pipeline/narration`, automatically measuring WAV duration), alongside cancellable batch queues and the **Compose Acoustic Soundtrack** panel (`POST /api/pipeline/music`) with live volume balancing.
+- **Stage 5 Screening Room & Exporter**: Drives a `requestAnimationFrame` loop over the `1280×720` `<canvas>`, syncing active `<video>` playback or 2D cutout transforms with `<audio>` narration and ducked looping music, live caption toggles, timeline scrubbing, scene reel jumps, and `MediaRecorder` `.webm` file download.
 
 ### Repository Layout
 
 - `server.ts` — Express full-stack server mounting `/api/pipeline/*` routes and Vite dev middleware (or static `dist/` in production) on port `3000`.
-- `server/geminiPipeline.ts` — Server-only `@google/genai` client, `compileCarleStyleBlock`, multimodal reference loader, Interactions API video runner, TTS narration, and Lyria music streaming.
+- `server/geminiPipeline.ts` — Server-only `@google/genai` client, `compileCarleStyleBlock`, multimodal reference resolver, Interactions API video runner, TTS narration, and Lyria music streaming.
 - `src/data/pilotStories.ts` — Pre-authored bilingual templates and starter beats for the four pilot stories plus bespoke tissue-paper cover artwork paths in `src/assets/images/`.
 - `src/utils/cinemaEngine.ts` — `1280×720` HTML5 Canvas storybook compositor (2D cutout stepped motion + `<video>` playback + bilingual caption scrims) and Web Audio `MediaRecorder` `.webm` exporter.
 - `src/utils/projectStorage.ts` — Browser IndexedDB persistence layer (`paperwing-studio-db`).
@@ -168,7 +187,19 @@ Every visual generation call (Stage 2 Reference Sheet and Stage 3 Scene Keyframe
 
 ---
 
-## 5. Visual Identity & UI Architecture
+## 5. Visual Identity, Layout & Accessibility
 
-- **Aesthetic Direction**: *Printmaker’s Monograph & Picture-Book Atelier* — crisp archival paper surfaces (`#FAFAF8` canvas, `#FFFFFF` art mattes, `#F2F0EB` trays, `#E4E1DA` hairlines) allowing hand-painted tissue-paper illustrations to carry primary visual color, accented by Cinnabar Red (`#D63A2A`) for active actions and Botanical Leaf Green (`#2B7A4B`) paired with text labels for completed states.
-- **Typography**: `Fraunces` + `Noto Serif SC` for editorial display and story titles, `Plus Jakarta Sans` + `Noto Sans SC` for UI prose and captions, and `IBM Plex Mono` (`tabular-nums`) for timecodes, durations, and scene counters.
+- **Aesthetic Direction**: *Printmaker’s Monograph & Picture-Book Atelier* — a sunlit, gallery-quiet studio interface where vivid hand-painted collage artwork supplies primary color and warmth, framed by restrained editorial typography and clean architectural hairlines.
+- **60-30-10 Color Discipline**:
+  - *60% Neutral Canvas*: Archival studio paper off-white (`#FAFAF8`, `--color-canvas`) and pure white artwork frames (`#FFFFFF`, `--color-surface`).
+  - *30% Structural Surfaces*: Soft parchment trays (`#F2F0EB`, `--color-surface-muted`), crisp 1px warm-stone hairlines (`#E4E1DA`, `--color-border-hairline`), and deep charcoal ink (`#18181B` primary ink, `#57534E` muted metadata).
+  - *10% Focal Accent*: Hand-painted Cinnabar Red (`#D63A2A`, `--color-cinnabar`) reserved strictly for primary actions and active stages, paired with Botanical Leaf Green (`#2B7A4B`, `--color-leaf`) strictly alongside explicit text labels for completed states.
+- **Typography (2+1 Rule)**:
+  - *Display & Story Titles*: `Fraunces` paired with `Noto Serif SC` (`text-wrap: balance`).
+  - *Workspace UI & Captions*: `Plus Jakarta Sans` paired with `Noto Sans SC`.
+  - *Timecodes, Scene Indices & Counters*: `IBM Plex Mono` with strict `tabular-nums`.
+- **Layout & Restraint Rules**:
+  - Strict one-row, three-zone Top Bar (`Paperwing Studio` wordmark — 4 single-line links — `New Custom Story` CTA).
+  - Left-hand `260px` Pipeline Rail displaying active story switcher, numbered stages (`01`–`05`) with tabular progress ratios, and painted paper palette strip.
+  - Zero static metadata pills (metadata rendered as unboxed text separated by `·`), single-level elevation, no nested cards within cards, and no decorative status dots.
+- **Motion & Feedback**: Smooth `<= 200ms` transitions for stage switches and controls, clear per-asset loading overlays, inline retryable error messages, and `prefers-reduced-motion` compliance.

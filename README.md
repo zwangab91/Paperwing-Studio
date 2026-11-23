@@ -2,7 +2,7 @@
 
 **Paperwing Studio** is a five-stage story-to-video illustration pipeline that generates narrated, acoustically scored story films in the hand-painted tissue-paper collage animation style of Eric Carle’s *The Very Hungry Caterpillar*.
 
-For the full architectural specification, prompt-compilation strategy, data model, and engineering trade-offs, see **[`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)**.
+For the full architectural specification, prompt-compilation strategy, data model, and engineering trade-offs, see **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**.
 
 ---
 

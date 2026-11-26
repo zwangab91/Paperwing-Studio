@@ -1,6 +1,8 @@
 import type {
+  GroundingSource,
   ImageQualityTier,
   PaletteSwatch,
+  ReferenceMode,
   StoryLanguage,
   StyleProfile,
   VoiceName,
@@ -26,6 +28,7 @@ export interface StoryboardApiResponse {
   styleNotes: string;
   musicPrompt: string;
   palette: PaletteSwatch[];
+  groundingSources?: GroundingSource[];
   scenes: Array<{
     title: string;
     narrationText: string;
@@ -34,6 +37,7 @@ export interface StoryboardApiResponse {
     visualPrompt: string;
     motionPrompt: string;
     backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+    referenceMode?: ReferenceMode;
     durationSec: number;
   }>;
 }
@@ -44,6 +48,7 @@ export function requestStoryboard(params: {
   language: StoryLanguage;
   sourceText: string;
   targetSceneCount: number;
+  useSearchGrounding?: boolean;
 }) {
   return postJson<StoryboardApiResponse>('/api/pipeline/storyboard', params);
 }
@@ -65,6 +70,7 @@ export function requestSceneKeyframe(
     styleProfile: StyleProfile;
     imageQuality: ImageQualityTier;
     referenceSheetImage?: string;
+    referenceMode?: ReferenceMode;
   },
   signal?: AbortSignal
 ) {

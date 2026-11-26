@@ -1,7 +1,14 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { ImageQualityTier, StoryLanguage, StyleProfile, VoiceName } from '../src/types/studio.ts';
+import type {
+  GroundingSource,
+  ImageQualityTier,
+  ReferenceMode,
+  StoryLanguage,
+  StyleProfile,
+  VoiceName,
+} from '../src/types/studio.ts';
 
 function getAiClient(apiVersion?: 'v1' | 'v1beta'): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -67,7 +74,12 @@ export function formatGeminiError(error: unknown): { status: number; message: st
   };
 }
 
-export function compileCarleStyleBlock(styleProfile: StyleProfile): string {
+export function compileCarleStyleBlock(
+  styleProfile: StyleProfile,
+  options?: { includeCharacterBible?: boolean }
+): string {
+  const includeCharacterBible = options?.includeCharacterBible !== false;
+
   const textureMap: Record<StyleProfile['paperTexture'], string> = {
     delicate:
       'translucent watercolor-washed tissue paper with light visible brush bristles and delicate paper fibers',
@@ -97,7 +109,9 @@ export function compileCarleStyleBlock(styleProfile: StyleProfile): string {
     `- Medium: Flat 2D hand-crafted collage made exclusively from ${textureMap[styleProfile.paperTexture]}.`,
     `- Cutout craft: ${edgeMap[styleProfile.edgeStyle]}, glued onto flat illustration board with translucent color overlap where tissue pieces cross.`,
     `- Backdrop: ${backdropMap[styleProfile.backdropStyle]}.`,
-    `- Character continuity: ${styleProfile.characterBible}.`,
+    includeCharacterBible && styleProfile.characterBible
+      ? `- Character Design Lookup (apply ONLY to characters explicitly mentioned in the scene composition; never insert unmentioned characters): ${styleProfile.characterBible}.`
+      : '',
     swatches ? `- Painted paper swatch palette: ${swatches}.` : '',
     styleProfile.styleNotes ? `- Art direction notes: ${styleProfile.styleNotes}` : '',
     '- Strict constraints: Authentic 2D children’s picture-book collage illustration ONLY. Absolutely NO 3D CGI, NO glossy plastic rendering, NO digital airbrush gradients, NO photographic realism, NO text, NO letters, NO captions, NO watermarks.',
@@ -139,8 +153,43 @@ export async function generateStoryboard(params: {
   language: StoryLanguage;
   sourceText: string;
   targetSceneCount: number;
+  useSearchGrounding?: boolean;
 }) {
   const count = Math.max(4, Math.min(6, Number(params.targetSceneCount) || 5));
+
+  let verifiedFacts = '';
+  const groundingSources: GroundingSource[] = [];
+
+  if (params.useSearchGrounding) {
+    const researchResponse = await withV1BetaFallback((ai) =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Verify the canonical source text, physical character descriptions, colors, species, and plot details for the story "${params.title}" (${params.nativeTitle}).
+User draft manuscript:
+${params.sourceText}
+
+Summarize exact canonical facts (including original classical quotes if it is a myth or folktale, exact character appearance details such as colors/anatomy/clothing, and any inaccuracies in the draft that should be corrected). Keep the fact sheet concise and factual.`,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      })
+    );
+
+    verifiedFacts = (researchResponse.text ?? '').trim();
+    const chunks = researchResponse.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+    const seenUris = new Set<string>();
+    for (const chunk of chunks) {
+      const uri = chunk.web?.uri;
+      const title = chunk.web?.title;
+      if (uri && !seenUris.has(uri)) {
+        seenUris.add(uri);
+        groundingSources.push({
+          title: title || uri,
+          uri,
+        });
+      }
+    }
+  }
 
   const systemInstruction = `You are a master children's picture-book director adapting stories into animated 2D paper-collage films in the exact artistic spirit of Eric Carle's "The Very Hungry Caterpillar" (Illuminated Films adaptation).
 Break the provided story into exactly ${count} poetic, visually distinct scenes.
@@ -148,17 +197,26 @@ Break the provided story into exactly ${count} poetic, visually distinct scenes.
 - Always provide BOTH captionEn (natural English subtitle) and captionZh (natural Simplified Chinese subtitle) for every scene.
 - Write visualPrompt and motionPrompt in vivid, concrete ENGLISH describing cut-paper shapes, hand-painted acrylic tissue-paper textures, scissor-cut edges, and gentle 2D cutout stop-motion movement.
 - Keep characters visually consistent across all scenes in characterBible.
+- If a Verified Canonical Fact Sheet is provided below, strictly honor its exact physical descriptions (species, silhouette, beak/feet/clothing colors, key props) across narrationText, captions, characterBible, palette, and every visualPrompt—correcting any contradictions in the draft.
+- For each scene, set referenceMode to "full" when the main character(s) described in characterBible appear in that scene, or "style-only" for pre-transformation, post-transformation, or scenic beats where those character(s) do NOT appear.
 - Suggest 5 cohesive painted tissue-paper color swatches and a gentle 30-second acoustic storybook chamber music prompt (instrumental only, no vocals).`;
+
+  const userContent = [
+    `Story Title: ${params.title} (${params.nativeTitle})`,
+    `Native Language: ${params.language === 'zh' ? 'Chinese (Mandarin)' : 'English'}`,
+    `Target Scene Count: ${count}`,
+    '',
+    'Source Story:',
+    params.sourceText,
+    ...(verifiedFacts
+      ? ['', 'Verified Canonical Fact Sheet (from Google Search):', verifiedFacts]
+      : []),
+  ].join('\n');
 
   const response = await withV1BetaFallback((ai) =>
     ai.models.generateContent({
       model: 'gemini-4-hydrogen',
-    contents: `Story Title: ${params.title} (${params.nativeTitle})
-Native Language: ${params.language === 'zh' ? 'Chinese (Mandarin)' : 'English'}
-Target Scene Count: ${count}
-
-Source Story:
-${params.sourceText}`,
+      contents: userContent,
     config: {
       systemInstruction,
       responseMimeType: 'application/json',
@@ -206,6 +264,11 @@ ${params.sourceText}`,
                   type: Type.STRING,
                   description: 'One of: daylight-paper, moonlit-indigo, warm-dusk',
                 },
+                referenceMode: {
+                  type: Type.STRING,
+                  description:
+                    'Use "full" if the main character(s) from characterBible appear in this scene, or "style-only" for pre-transformation, post-transformation, or scenic beats where those character(s) do NOT appear.',
+                },
                 durationSec: { type: Type.INTEGER },
               },
               required: [
@@ -216,6 +279,7 @@ ${params.sourceText}`,
                 'visualPrompt',
                 'motionPrompt',
                 'backgroundTone',
+                'referenceMode',
                 'durationSec',
               ],
             },
@@ -231,7 +295,11 @@ ${params.sourceText}`,
   if (!rawText) {
     throw new Error('Story director returned an empty response.');
   }
-  return JSON.parse(rawText);
+  const parsed = JSON.parse(rawText);
+  return {
+    ...parsed,
+    groundingSources,
+  };
 }
 
 export async function generateStyleSheet(params: {
@@ -286,9 +354,12 @@ export async function generateSceneKeyframe(params: {
   styleProfile: StyleProfile;
   imageQuality: ImageQualityTier;
   referenceSheetImage?: string;
+  referenceMode?: ReferenceMode;
 }) {
   const model =
     params.imageQuality === 'high' ? 'gemini-nano-banana-2.1' : 'gemini-3.1-flash-lite-image';
+
+  const isStyleOnly = params.referenceMode === 'style-only';
 
   const backdropCue =
     params.backgroundTone === 'moonlit-indigo'
@@ -297,10 +368,13 @@ export async function generateSceneKeyframe(params: {
         ? 'Use warm translucent bands of amber, apricot, and rose painted tissue paper across archival cream board.'
         : 'Use a clean, bright matte archival cream-white paper background with generous open margin space.';
 
-  const styleBlock = compileCarleStyleBlock(params.styleProfile);
-  const refData = params.referenceSheetImage
-    ? await resolveImageToInlineData(params.referenceSheetImage)
-    : null;
+  const styleBlock = compileCarleStyleBlock(params.styleProfile, {
+    includeCharacterBible: !isStyleOnly,
+  });
+  const refData =
+    !isStyleOnly && params.referenceSheetImage
+      ? await resolveImageToInlineData(params.referenceSheetImage)
+      : null;
 
   const parts: Array<
     | { text: string }
@@ -316,16 +390,25 @@ export async function generateSceneKeyframe(params: {
     });
   }
 
-  const prompt = `${
-    refData
-      ? 'Use the attached Eric Carle tissue-paper collage reference sheet to strictly preserve character shapes, color swatches, brushstroke grain, and cut-paper craft.'
-      : ''
-  }
-Illustrate a full-bleed 16:9 storybook scene from "${params.storyTitle}" — "${params.sceneTitle}".
-Scene composition: ${params.visualPrompt}
-Backdrop guidance: ${backdropCue}
+  const referenceInstruction = refData
+    ? 'REFERENCE LOOKUP RULE: Use the attached Eric Carle tissue-paper collage reference sheet strictly as a visual design lookup for painted-paper texture, color swatches, brushstroke grain, and the design of characters that are explicitly named in "Scene composition" below.'
+    : '';
 
-${styleBlock}`;
+  const castingRule = isStyleOnly
+    ? 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, figures, and objects explicitly described in "Scene composition" below. Do NOT introduce any unmentioned characters, animals, birds, or creatures.'
+    : 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, creatures, and objects explicitly mentioned in "Scene composition" below. NEVER copy or insert unmentioned characters, animals, birds, or extra figures from the reference sheet or Character Design Lookup.';
+
+  const prompt = [
+    referenceInstruction,
+    castingRule,
+    `Illustrate a full-bleed 16:9 storybook scene from "${params.storyTitle}" — "${params.sceneTitle}".`,
+    `Scene composition: ${params.visualPrompt}`,
+    `Backdrop guidance: ${backdropCue}`,
+    '',
+    styleBlock,
+  ]
+    .filter((line) => line !== undefined && (line === '' || line.trim().length > 0))
+    .join('\n');
 
   parts.push({ text: prompt });
 

@@ -28,7 +28,8 @@ async function startServer() {
   // Stage 1: Story & Beat Breakdown
   app.post('/api/pipeline/storyboard', async (req, res) => {
     try {
-      const { title, nativeTitle, language, sourceText, targetSceneCount } = req.body ?? {};
+      const { title, nativeTitle, language, sourceText, targetSceneCount, useSearchGrounding } =
+        req.body ?? {};
       if (!sourceText || typeof sourceText !== 'string' || !sourceText.trim()) {
         res.status(400).json({ error: 'Please provide story text before generating a storyboard.' });
         return;
@@ -39,6 +40,7 @@ async function startServer() {
         language: language === 'zh' ? 'zh' : 'en',
         sourceText: sourceText.trim(),
         targetSceneCount: Number(targetSceneCount) || 5,
+        useSearchGrounding: Boolean(useSearchGrounding),
       });
       res.json(result);
     } catch (error) {
@@ -78,6 +80,7 @@ async function startServer() {
         styleProfile,
         imageQuality,
         referenceSheetImage,
+        referenceMode,
       } = req.body ?? {};
 
       if (!visualPrompt || typeof visualPrompt !== 'string') {
@@ -96,6 +99,7 @@ async function startServer() {
         styleProfile,
         imageQuality: imageQuality === 'high' ? 'high' : 'standard',
         referenceSheetImage: typeof referenceSheetImage === 'string' ? referenceSheetImage : undefined,
+        referenceMode: referenceMode === 'style-only' ? 'style-only' : 'full',
       });
       res.json(result);
     } catch (error) {
@@ -163,7 +167,10 @@ async function startServer() {
 
   if (!isProduction) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

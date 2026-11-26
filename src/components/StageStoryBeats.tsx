@@ -1,4 +1,4 @@
-import { ArrowRight, Loader2, Plus, Trash2, Wand2 } from 'lucide-react';
+import { ArrowRight, ExternalLink, Globe, Loader2, Plus, Trash2, Wand2 } from 'lucide-react';
 import { useState } from 'react';
 import type { StoryLanguage, StoryProject, StoryScene } from '../types/studio';
 import { requestStoryboard } from '../utils/apiClient';
@@ -23,6 +23,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         language: project.language,
         sourceText: project.sourceText,
         targetSceneCount: project.targetSceneCount,
+        useSearchGrounding: Boolean(project.useSearchGrounding),
       });
 
       const nextScenes: StoryScene[] = result.scenes.map((scene, idx) => ({
@@ -38,6 +39,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           scene.backgroundTone === 'moonlit-indigo' || scene.backgroundTone === 'warm-dusk'
             ? scene.backgroundTone
             : 'daylight-paper',
+        referenceMode: scene.referenceMode === 'style-only' ? 'style-only' : 'full',
         durationSec: Math.max(4, Math.min(10, Number(scene.durationSec) || 6)),
         keyframeStatus: 'idle',
         videoStatus: 'idle',
@@ -48,6 +50,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
       onUpdateProject((prev) => ({
         ...prev,
         musicPrompt: result.musicPrompt || prev.musicPrompt,
+        groundingSources: result.groundingSources ?? [],
         styleProfile: {
           ...prev.styleProfile,
           characterBible: result.characterBible || prev.styleProfile.characterBible,
@@ -85,6 +88,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         visualPrompt: '',
         motionPrompt: 'Gentle 2D paper-cutout stop-motion animation.',
         backgroundTone: 'daylight-paper',
+        referenceMode: 'full',
         durationSec: 6,
         keyframeStatus: 'idle',
         videoStatus: 'idle',
@@ -225,9 +229,27 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-          <p className="text-xs text-[#57534E]">
-            Re-running the Story Director replaces the beats below and updates character notes and palette suggestions.
-          </p>
+          <div className="space-y-1.5">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-[#18181B] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={Boolean(project.useSearchGrounding)}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    useSearchGrounding: e.target.checked,
+                    updatedAt: Date.now(),
+                  }))
+                }
+                className="h-3.5 w-3.5 rounded border-[#E4E1DA] accent-[#D63A2A] cursor-pointer"
+              />
+              <Globe className="h-3.5 w-3.5 text-[#57534E]" />
+              <span>Verify canonical details with Google Search before storyboarding</span>
+            </label>
+            <p className="text-xs text-[#57534E]">
+              Re-running the Story Director replaces the beats below and updates character notes and palette suggestions.
+            </p>
+          </div>
           <button
             type="button"
             disabled={isGenerating || !project.sourceText.trim()}
@@ -242,6 +264,29 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
             {isGenerating ? 'Generating Storyboard...' : 'Generate Storyboard'}
           </button>
         </div>
+
+        {project.groundingSources && project.groundingSources.length > 0 && (
+          <div className="border-t border-[#E4E1DA] pt-3 space-y-1.5">
+            <p className="text-[11px] font-medium text-[#57534E]">
+              Verified via Google Search ({project.groundingSources.length} source
+              {project.groundingSources.length === 1 ? '' : 's'})
+            </p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {project.groundingSources.slice(0, 6).map((src) => (
+                <a
+                  key={src.uri}
+                  href={src.uri}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-[#18181B] underline decoration-[#E4E1DA] underline-offset-2 hover:decoration-[#18181B]"
+                >
+                  <span className="max-w-[240px] truncate">{src.title}</span>
+                  <ExternalLink className="h-3 w-3 text-[#57534E] shrink-0" />
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="rounded-lg border border-[#D63A2A]/30 bg-[#D63A2A]/5 px-4 py-3 text-xs text-[#D63A2A]">

@@ -1,6 +1,6 @@
 import { ArrowRight, Check, Expand, Image as ImageIcon, Loader2, RefreshCw, Square, X } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { ImageQualityTier, StoryProject, StoryScene } from '../types/studio';
+import type { ImageQualityTier, ReferenceMode, StoryProject, StoryScene } from '../types/studio';
 import { requestSceneKeyframe } from '../utils/apiClient';
 
 interface StageKeyframesProps {
@@ -32,6 +32,8 @@ export function StageKeyframes({
   };
 
   const generateSingleKeyframe = async (scene: StoryScene, signal?: AbortSignal) => {
+    const activeReferenceMode: ReferenceMode =
+      scene.referenceMode === 'style-only' ? 'style-only' : 'full';
     updateScene(scene.id, { keyframeStatus: 'generating', keyframeError: undefined });
     try {
       const result = await requestSceneKeyframe(
@@ -42,7 +44,8 @@ export function StageKeyframes({
           backgroundTone: scene.backgroundTone,
           styleProfile: project.styleProfile,
           imageQuality: project.imageQuality,
-          referenceSheetImage: effectiveReference,
+          referenceSheetImage: activeReferenceMode === 'full' ? effectiveReference : undefined,
+          referenceMode: activeReferenceMode,
         },
         signal
       );
@@ -138,7 +141,7 @@ export function StageKeyframes({
             </p>
             <p className="text-xs text-[#57534E]">
               {project.referenceSheetImage ? (
-                'Every keyframe receives this reference image for character and texture lock.'
+                'Used for scenes in Style & Characters mode; switch any pre-transformation beat to Paper Texture Only below.'
               ) : (
                 <>
                   Optional:{' '}
@@ -301,6 +304,45 @@ export function StageKeyframes({
                       onChange={(e) => updateScene(scene.id, { visualPrompt: e.target.value })}
                       className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-xs leading-relaxed text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
                     />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-[#57534E]">
+                        Reference Mode
+                      </span>
+                      <div className="inline-flex rounded-lg bg-[#F2F0EB] p-0.5">
+                        {(
+                          [
+                            { id: 'full', label: 'Style & Characters' },
+                            { id: 'style-only', label: 'Paper Texture Only' },
+                          ] as Array<{ id: ReferenceMode; label: string }>
+                        ).map((opt) => {
+                          const currentMode: ReferenceMode =
+                            scene.referenceMode === 'style-only' ? 'style-only' : 'full';
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={isWorking || isBatchRunning}
+                              onClick={() => updateScene(scene.id, { referenceMode: opt.id })}
+                              className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                                currentMode === opt.id
+                                  ? 'bg-white text-[#18181B] shadow-xs'
+                                  : 'text-[#57534E] hover:text-[#18181B]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-[#57534E]">
+                      {scene.referenceMode === 'style-only'
+                        ? 'Omits the character reference sheet and bible—keeps painted tissue texture and color swatches only.'
+                        : 'Uses the character reference sheet as a design lookup for characters mentioned in this scene.'}
+                    </p>
                   </div>
 
                   {scene.keyframeError && (

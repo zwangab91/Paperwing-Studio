@@ -460,31 +460,53 @@ export function StageScreeningRoom({
               </button>
             </div>
 
-            {/* Caption Mode Selector */}
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs font-medium text-[#57534E]">Captions</span>
-              <div className="inline-flex rounded-lg bg-[#F2F0EB] p-1">
-                {CAPTION_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() =>
-                      onUpdateProject((prev) => ({
-                        ...prev,
-                        captionMode: opt.id,
-                        updatedAt: Date.now(),
-                      }))
-                    }
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      project.captionMode === opt.id
-                        ? 'bg-white text-[#18181B] shadow-xs'
-                        : 'text-[#57534E] hover:text-[#18181B]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            {/* Caption Mode Selector + Export */}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-medium text-[#57534E]">Captions</span>
+                <div className="inline-flex rounded-lg bg-[#F2F0EB] p-1">
+                  {CAPTION_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateProject((prev) => ({
+                          ...prev,
+                          captionMode: opt.id,
+                          updatedAt: Date.now(),
+                        }))
+                      }
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        project.captionMode === opt.id
+                          ? 'bg-white text-[#18181B] shadow-xs'
+                          : 'text-[#57534E] hover:text-[#18181B]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {isExporting ? (
+                <button
+                  type="button"
+                  onClick={() => exportAbortRef.current?.abort()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D63A2A] bg-white px-3.5 py-2 text-xs font-medium text-[#D63A2A] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  Cancel Export ({exportPercent}%)
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleExportFilm}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#D63A2A] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#B92E20] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export Film (.webm)
+                </button>
+              )}
             </div>
           </div>
         </div>

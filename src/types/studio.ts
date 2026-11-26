@@ -6,6 +6,8 @@ export type CaptionMode = 'native' | 'bilingual' | 'en' | 'zh' | 'off';
 
 export type MotionMode = 'cutout-2d' | 'ai-video';
 
+export type ReferenceMode = 'full' | 'style-only';
+
 export type AssetStatus = 'idle' | 'generating' | 'ready' | 'error';
 
 export type ImageQualityTier = 'standard' | 'high';
@@ -37,6 +39,7 @@ export interface StoryScene {
   visualPrompt: string;
   motionPrompt: string;
   backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+  referenceMode?: ReferenceMode;
   durationSec: number;
   keyframeImage?: string;
   keyframeStatus: AssetStatus;
@@ -52,6 +55,11 @@ export interface StoryScene {
   narrationError?: string;
 }
 
+export interface GroundingSource {
+  title: string;
+  uri: string;
+}
+
 export interface StoryProject {
   id: string;
   slug: string;
@@ -63,6 +71,8 @@ export interface StoryProject {
   coverImage: string;
   sourceText: string;
   targetSceneCount: number;
+  useSearchGrounding?: boolean;
+  groundingSources?: GroundingSource[];
   voiceName: VoiceName;
   imageQuality: ImageQualityTier;
   videoClipDuration: '5s' | '8s';

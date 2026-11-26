@@ -14,7 +14,7 @@ The studio ships pre-loaded with four bilingual pilot stories—each with bespok
 | :- | :--- | :--- | :--- |
 | 01 | **The Very Hungry Caterpillar** | English | Reference benchmark — moonlit egg, fruit holes, cocoon, painted butterfly |
 | 02 | **Little Red Riding Hood** | English | Scarlet painted cloak, layered pine forest, timber cottage, wolf & rescue |
-| 03 | **精卫填海** *(Jingwei Fills the Sea)* | 中文 (Mandarin) | Crimson-beaked Jingwei bird carrying twigs and pebbles over indigo waves |
+| 03 | **精卫填海** *(Jingwei Fills the Sea)* | 中文 (Mandarin) | Crow-shaped Jingwei bird (*其状如乌，文首，白喙，赤足* — patterned crown, white beak, red feet) over indigo waves |
 | 04 | **夸父逐日** *(Kuafu Chases the Sun)* | 中文 (Mandarin) | Terracotta giant striding across mountain peaks toward a blazing paper sun |
 
 You can also click **New Custom Story** to run any English or Chinese story through the exact same pipeline.
@@ -23,9 +23,9 @@ You can also click **New Custom Story** to run any English or Chinese story thro
 
 ## Five-Stage Pipeline Overview
 
-1. **01. Story & Beats** (`gemini-4-hydrogen`) — Breaks any manuscript into 4–6 structured scenes with native narration, paired English/Chinese captions, collage visual direction, and motion cues.
+1. **01. Story & Beats** (`gemini-4-hydrogen`) — Breaks any manuscript into 4–6 structured scenes with native narration, paired English/Chinese captions, collage visual direction, motion cues, per-scene reference mode defaults, and optional **Google Search grounding** with clickable source citations to verify classical tales.
 2. **02. Collage Style Bible** (`gemini-3.1-flash-lite-image` / `gemini-nano-banana-2.1`) — Configures acrylic tissue texture, scissor-cut vs. hand-torn edges, backdrop paper tone, character construction notes, and 5 editable pigment swatches, then renders a **Master Character & Swatch Reference Sheet**.
-3. **03. Scene Keyframes** (`gemini-3.1-flash-lite-image` / `gemini-nano-banana-2.1`) — Generates consistent 16:9 tissue-paper collage plates anchored multimodally to the Stage 2 reference sheet.
+3. **03. Scene Keyframes** (`gemini-3.1-flash-lite-image` / `gemini-nano-banana-2.1`) — Generates consistent 16:9 tissue-paper collage plates with a strict subject casting rule and per-scene **Reference Mode** toggle (**Style & Characters** vs. **Paper Texture Only** for pre-transformation or scenic beats).
 4. **04. Video & Audio Production** — Combines instant **2D Cutout Motion** with on-demand **AI Video Clips** (`gemini-omni-1.2-flash` via Interactions API `v1beta`), native-language storyteller narration (`gemini-3.8-flash-lite-tts`), and a 30-second instrumental acoustic chamber soundtrack (`lyria-3-clip-preview`).
 5. **05. Screening Room & Export** — Plays the full assembled story on a `1280×720` HTML5 Canvas with synchronized narration, automatic music ducking, toggleable captions (`Bilingual`, `Native`, `English`, `中文`, `Off`), and one-click client-side **`.webm` film export**.
 

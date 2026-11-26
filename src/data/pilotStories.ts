@@ -3,7 +3,7 @@ import type { StoryProject } from '../types/studio';
 export const PILOT_COVER_PATHS = {
   caterpillar: '/src/assets/images/pilot_caterpillar_collage_1795424788116.jpg',
   redRidingHood: '/src/assets/images/pilot_red_riding_hood_collage_1795424787023.jpg',
-  jingwei: '/src/assets/images/pilot_jingwei_collage_1795424786862.jpg',
+  jingwei: '/src/assets/images/pilot_jingwei_crow_collage_1795700804897.jpg',
   kuafu: '/src/assets/images/pilot_kuafu_collage_1795424786895.jpg',
 } as const;
 
@@ -62,6 +62,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout stop-motion animation: the broad green leaf sways delicately in a soft night breeze while tiny painted paper stars twinkle and the little egg gently shimmers.',
           backgroundTone: 'moonlit-indigo',
+          referenceMode: 'style-only',
           durationSec: 6,
           keyframeImage: PILOT_COVER_PATHS.caterpillar,
           keyframeStatus: 'ready',
@@ -81,6 +82,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout stop-motion: radiating painted sunbeams slowly rotate like cut paper strips while the tiny caterpillar arches its segmented green body and wiggles its purple antennae.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -99,6 +101,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Playful 2D paper-cutout stop-motion animation: the caterpillar inches steadily from left to right across the white page, popping its red head through the circular apple hole while cut-paper leaves bounce softly.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 7,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -117,6 +120,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Calm 2D paper-cutout animation: the textured brown cocoon gently sways beneath the painted paper branch while subtle sunlight dapples shift softly across the cream paper background.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'style-only',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -135,6 +139,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Graceful 2D tissue-paper cutout animation: the magnificent colorful butterfly slowly opens and flutters its layered painted paper wings upward across the bright cream-white page.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'style-only',
           durationSec: 7,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -194,6 +199,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout animation: Red Riding Hood walks briskly along the winding paper path with her basket swinging lightly while tall cut-paper pine trees sway in dappled yellow tissue sunlight.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 6,
           keyframeImage: PILOT_COVER_PATHS.redRidingHood,
           keyframeStatus: 'ready',
@@ -213,6 +219,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             '2D cutout stop-motion animation: the painted paper wolf leans forward with twitching cutout ears and wagging tail while Red Riding Hood gestures cheerfully toward her basket.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -231,6 +238,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout animation: translucent tissue-paper curls of chimney smoke drift slowly upward while wildflowers nod along the cottage garden path.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'style-only',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -249,6 +257,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Playful 2D paper-cutout stop-motion: the wolf’s oversized cut-paper ears wiggle beneath the ruffled bonnet as Red Riding Hood steps closer with wide surprised eyes.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -267,6 +276,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Warm 2D paper-cutout animation: delicate paper-cut wisps of steam rise from the turquoise teapot while characters nod happily and colorful paper butterflies flutter near the open window.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 7,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -280,12 +290,12 @@ export function createInitialPilotProjects(): StoryProject[] {
       slug: 'jingwei-fills-the-sea',
       title: 'Jingwei Fills the Sea',
       nativeTitle: '精卫填海',
-      subtitle: 'Chinese myth — crimson-beaked bird over indigo waves',
+      subtitle: 'Chinese myth — crow-like patterned bird with white beak & red feet',
       language: 'zh',
       isPilot: true,
       coverImage: PILOT_COVER_PATHS.jingwei,
       sourceText:
-        '相传炎帝的小女儿女娃非常喜爱大海。有一天，她独自驾着小船去东海游玩，突然狂风大作、巨浪滔天，小船被打翻了，女娃再也没有回来。她化作一只美丽而勇敢的小鸟，名叫精卫——头上有花纹，长着红色的尖喙和白色的爪子，常发出“精卫、精卫”的清脆鸣声。为了不让大海再伤害别人，精卫每天飞往西山，用嘴衔起一根细树枝或一颗小石子，飞越辽阔的海面投进东海。无论风雨多大，大海如何咆哮，精卫始终振翅不停，立志要把东海填平。',
+        '《山海经·北山经》记载：炎帝的小女儿女娃非常喜爱大海。有一天，她去东海游玩，不幸溺水再也没有回来。女娃化作一只居住在发鸠山上的小鸟，名叫“精卫”——它形似乌鸦，头上有精致的花纹，长着洁白的尖喙和赤红的双足（其状如乌，文首，白喙，赤足），常发出清脆的“精卫、精卫”鸣声。为了不让东海再吞噬生灵，精卫每日飞往西山，用白喙衔起树枝与小石子，飞越辽阔海面投进东海。无论风浪多大，它始终振翅不息，立志将东海填平。',
       targetSceneCount: 5,
       voiceName: 'Kore',
       imageQuality: 'standard',
@@ -295,16 +305,16 @@ export function createInitialPilotProjects(): StoryProject[] {
         edgeStyle: 'crisp-scissor',
         backdropStyle: 'archival-cream',
         characterBible:
-          'Jingwei is a small, noble mythical bird constructed from layered hand-painted tissue-paper cutouts: cream-and-gold patterned head feathers, a bright cinnabar-red pointed beak, expressive dark round eye, layered turquoise, crimson, and golden-ochre wing feathers, and slender white-gold talons carrying a brown cut-paper twig and speckled pebble.',
+          'Faithful to the Classic of Mountains and Seas ("shaped like a crow, patterned head, white beak, red feet"): Jingwei is a noble crow-shaped mythical bird built from layered hand-painted acrylic tissue-paper cutouts—sleek ink-black, deep charcoal, and midnight-indigo crow body, wings, and tail feathers with subtle sponge mottling; an ornate patterned head decorated with cream, golden-ochre, and umber geometric feather markings; a crisp pure ivory-white pointed beak (NEVER red); an expressive dark round eye; and vivid cinnabar-red feet and talons carrying a brown cut-paper twig and speckled pebble.',
         palette: [
-          { name: 'Cinnabar Beak', hex: '#D63A2A', usage: 'Jingwei beak and inner wing feathers' },
-          { name: 'Eastern Sea Indigo', hex: '#1B498A', usage: 'Layered brushed ocean waves' },
-          { name: 'Kingfisher Teal', hex: '#239B9B', usage: 'Outer wing feathers and wave crests' },
-          { name: 'West Mountain Sienna', hex: '#B85D2A', usage: 'Distant mountains and branches' },
-          { name: 'Cloud Ochre', hex: '#E5B24C', usage: 'Head plumage, pebbles, and dawn rays' },
+          { name: 'Raven Ink', hex: '#1F2430', usage: 'Crow-like body, wings, and tail feathers' },
+          { name: 'Ivory Beak & Crown', hex: '#F3EEE4', usage: 'Pure white pointed beak and patterned head markings' },
+          { name: 'Cinnabar Talons', hex: '#D63A2A', usage: 'Vivid red feet/claws and Nüwa’s robe accents' },
+          { name: 'Eastern Sea Indigo', hex: '#1B498A', usage: 'Layered comb-textured ocean waves' },
+          { name: 'West Mountain Sienna', hex: '#B85D2A', usage: 'Distant Fajiu/West Mountain ridges, twigs, and pebbles' },
         ],
         styleNotes:
-          'Blend Eric Carle’s unmistakable acrylic-painted tissue-paper collage craft with poetic classical Chinese mountain-and-sea silhouettes: bold sweeping blue comb-textured paper waves, crisp cream-white archival sky space, and jewel-toned overlapping feather cutouts.',
+          'Blend Eric Carle’s unmistakable acrylic-painted tissue-paper collage craft with classical Chinese mountain-and-sea minimalism: dark mottled crow-feather paper layers with ornate gold-and-cream head patterns, crisp ivory-white beak, vivid red talons, sweeping blue comb-textured paper waves, and open archival cream-white sky space.',
       },
       referenceSheetStatus: 'idle',
       musicPrompt:
@@ -326,6 +336,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout animation: the crescent paper boat bobs softly across layered turquoise brushed-paper waves while a warm golden tissue-paper sun glows in the cream sky.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'style-only',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -344,6 +355,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Expressive 2D paper-cutout stop-motion: layered indigo painted-paper waves surge and curl in rhythmic stepped motion while textured paper clouds drift swiftly across the sky.',
           backgroundTone: 'moonlit-indigo',
+          referenceMode: 'style-only',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -354,14 +366,15 @@ export function createInitialPilotProjects(): StoryProject[] {
           id: 'jw-s3',
           index: 3,
           title: '化作精卫鸟 · Reborn as Jingwei',
-          narrationText: '女娃并没有屈服，她化作一只美丽而勇敢的精卫鸟——花纹头羽、红喙白爪，展翅飞向辽阔的天空。',
-          captionEn: 'Unbroken in spirit, she was reborn as the bright Jingwei bird—patterned crown, crimson beak, and colorful painted wings.',
-          captionZh: '女娃化作一只勇敢的精卫鸟——头有花纹、红喙白爪，展开绚丽翅膀飞向天空。',
+          narrationText: '女娃并没有屈服，她化作一只形似乌鸦的勇敢精卫鸟——头有花纹、白喙赤足，展翅飞向辽阔的天空。',
+          captionEn: 'Unbroken in spirit, she was reborn as the crow-like Jingwei bird—patterned crown, pure white beak, and crimson-red feet.',
+          captionZh: '女娃化作形似乌鸦的勇敢精卫鸟——头有花纹、白喙赤足，展翅飞向辽阔天空。',
           visualPrompt:
-            'Close-up hero portrait in hand-painted acrylic tissue-paper collage on clean cream archival paper: the mythical Jingwei bird spreading wide layered wings of turquoise, cinnabar red, and golden ochre with a bright red beak and cream-gold patterned head feathers rising above gentle blue waves.',
+            'Close-up hero portrait in hand-painted acrylic tissue-paper collage on clean cream archival paper: the crow-shaped mythical Jingwei bird spreading wide layered ink-black, charcoal, and midnight-indigo painted paper wings, with ornate cream-and-ochre geometric patterned head feathers, a crisp pure ivory-white pointed beak, and vivid cinnabar-red feet rising above gentle blue waves.',
           motionPrompt:
-            'Graceful 2D tissue-paper cutout animation: the Jingwei bird unfurls its jewel-toned cut-paper wings, lifting upward with gentle rhythmic wingbeats against bright cream paper.',
+            'Graceful 2D tissue-paper cutout animation: the crow-shaped Jingwei bird unfurls its dark textured cut-paper wings, lifting upward with gentle rhythmic wingbeats and tucked crimson talons against bright cream paper.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -372,14 +385,15 @@ export function createInitialPilotProjects(): StoryProject[] {
           id: 'jw-s4',
           index: 4,
           title: '西山衔木石 · Twigs from West Mountain',
-          narrationText: '她飞往遥远的西山，小心翼翼地用红喙衔起细树枝和花纹小石子，准备飞回东海。',
-          captionEn: 'She flew to distant West Mountain, carefully gathering twigs and speckled pebbles in her crimson beak.',
-          captionZh: '她飞往遥远的西山，用红喙衔起细树枝与彩纹小石子，准备飞回东海。',
+          narrationText: '她飞往遥远的西山，小心翼翼地用洁白的尖喙衔起细树枝和花纹小石子，准备飞回东海。',
+          captionEn: 'She flew to distant West Mountain, gathering twigs and speckled pebbles in her pure white beak.',
+          captionZh: '她飞往遥远的西山，用洁白的尖喙衔起细树枝与花纹小石子，准备飞回东海。',
           visualPrompt:
-            'Layered burnt-sienna, terracotta, and olive-green painted tissue-paper mountain peaks on clean archival cream paper, where the colorful Jingwei bird perches beside a stylized pine branch, delicately picking up a cut-paper brown twig and speckled ochre pebble in its red beak.',
+            'Layered burnt-sienna, terracotta, and olive-green painted tissue-paper mountain peaks on clean archival cream paper, where the crow-shaped Jingwei bird (dark ink-black and indigo layered tissue wings, ornate cream-and-gold patterned head, crisp ivory-white pointed beak, and bright cinnabar-red feet) perches beside a stylized pine branch, delicately picking up a cut-paper brown twig and speckled pebble in its white beak.',
           motionPrompt:
-            'Charming 2D cutout stop-motion: Jingwei hops lightly along the painted sienna mountain ridge, tilts her head, and lifts a cut-paper twig and speckled stone into her crimson beak.',
+            'Charming 2D cutout stop-motion: Jingwei hops lightly on her bright red talons along the painted sienna mountain ridge, tilts her patterned head, and lifts a cut-paper twig and speckled stone into her ivory-white beak.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -390,14 +404,15 @@ export function createInitialPilotProjects(): StoryProject[] {
           id: 'jw-s5',
           index: 5,
           title: '矢志填东海 · Never Giving Up',
-          narrationText: '日复一日，年复一年，小小的精卫鸟迎着海风振翅高飞，将木枝与石子投入蔚蓝的东海，永不放弃。',
+          narrationText: '日复一日，年复一年，白喙赤足的精卫鸟迎着海风振翅高飞，将木枝与石子投入蔚蓝的东海，永不放弃。',
           captionEn: 'Day after day, Jingwei soared bravely over the rolling sea, dropping twigs and pebbles with unwavering resolve.',
-          captionZh: '日复一日，精卫鸟迎着海风振翅高飞，将木枝与石子投入蔚蓝东海，永不言弃。',
+          captionZh: '日复一日，白喙赤足的精卫鸟迎着海风振翅高飞，将木枝与石子投入蔚蓝东海，永不言弃。',
           visualPrompt:
-            'A courageous Jingwei bird with patterned cream-and-gold head feathers, crimson beak, and layered turquoise-and-red cut-paper wings soaring steadily above rolling cobalt and indigo painted tissue-paper ocean waves while carrying a brown twig and speckled pebble, distant burnt-sienna West Mountain on the horizon against crisp archival cream sky.',
+            'A courageous crow-shaped Jingwei bird with layered ink-black, charcoal, and midnight-blue painted tissue-paper wings, ornate cream-and-gold patterned head feathers, a crisp ivory-white pointed beak, and vivid cinnabar-red talons soaring steadily above rolling cobalt and indigo painted tissue-paper ocean waves while carrying a brown twig and speckled pebble, distant burnt-sienna West Mountain on the horizon against crisp archival cream sky.',
           motionPrompt:
             'Inspiring 2D tissue-paper cutout animation: Jingwei glides steadily across the frame with rhythmic painted-paper wingbeats as rolling indigo paper waves shimmer below and a tiny pebble drops toward the sea.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 7,
           keyframeImage: PILOT_COVER_PATHS.jingwei,
           keyframeStatus: 'ready',
@@ -458,6 +473,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout animation: Kuafu’s indigo cut-paper hair flutters in the mountain wind as he raises his wooden staff toward the glowing layered tissue-paper sun.',
           backgroundTone: 'warm-dusk',
+          referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -476,6 +492,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Energetic 2D tissue-paper cutout stop-motion: Kuafu strides rhythmically across the layered paper peaks while the oversized sun’s painted vermilion and gold rays pulse and rotate.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 7,
           keyframeImage: PILOT_COVER_PATHS.kuafu,
           keyframeStatus: 'ready',
@@ -495,6 +512,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             '2D paper-cutout animation: swirling painted blue paper river bands ripple and flow smoothly as Kuafu leans down beside the bank and shimmering paper droplets lift into the warm air.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -513,6 +531,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Serene 2D paper-cutout animation: warm translucent sunset paper washes glow gently while tiny fresh green paper leaf buds unfurl one by one along the resting wooden staff.',
           backgroundTone: 'warm-dusk',
+          referenceMode: 'style-only',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -531,6 +550,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Joyful 2D tissue-paper cutout animation: soft coral-pink cut-paper peach blossoms drift gently across the sunlit orchard while leafy branches sway peacefully in a spring breeze.',
           backgroundTone: 'daylight-paper',
+          referenceMode: 'style-only',
           durationSec: 7,
           keyframeStatus: 'idle',
           videoStatus: 'idle',

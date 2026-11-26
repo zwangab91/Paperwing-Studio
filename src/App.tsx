@@ -33,10 +33,80 @@ export default function App() {
         const mergedPilots = defaults.map((def) => {
           const existing = savedById.get(def.id);
           if (!existing) return def;
-          // Preserve fresh pilot cover image path in case build regenerated assets
+          const defaultSceneById = new Map(def.scenes.map((s) => [s.id, s]));
+
+          // Migrate legacy cached pilot-jingwei that had the pre-fix red-beak / non-crow description
+          const isStaleJingwei =
+            def.id === 'pilot-jingwei' &&
+            (existing.sourceText.includes('红色的尖喙') ||
+              existing.styleProfile.characterBible.includes('cinnabar-red pointed beak') ||
+              existing.scenes.some((s) => s.keyframeImage?.includes('pilot_jingwei_collage_')));
+
+          if (isStaleJingwei) {
+            const migrated: StoryProject = {
+              ...existing,
+              subtitle: def.subtitle,
+              coverImage: def.coverImage,
+              sourceText: def.sourceText,
+              styleProfile: def.styleProfile,
+              referenceSheetImage: undefined,
+              referenceSheetStatus: 'idle',
+              referenceSheetError: undefined,
+              scenes: existing.scenes.map((scene) => {
+                const freshScene = defaultSceneById.get(scene.id);
+                if (!freshScene) {
+                  return {
+                    ...scene,
+                    referenceMode: scene.referenceMode ?? 'full',
+                  };
+                }
+                // Upgrade scenes 3-5 (which depict Jingwei) to the accurate crow/white-beak/red-feet copy & cover
+                if (scene.id === 'jw-s3' || scene.id === 'jw-s4' || scene.id === 'jw-s5') {
+                  return {
+                    ...scene,
+                    narrationText: freshScene.narrationText,
+                    captionEn: freshScene.captionEn,
+                    captionZh: freshScene.captionZh,
+                    visualPrompt: freshScene.visualPrompt,
+                    motionPrompt: freshScene.motionPrompt,
+                    referenceMode: freshScene.referenceMode,
+                    keyframeImage:
+                      scene.id === 'jw-s5'
+                        ? def.coverImage
+                        : scene.keyframeImage?.includes('pilot_jingwei_collage_')
+                          ? undefined
+                          : scene.keyframeImage,
+                    keyframeStatus:
+                      scene.id === 'jw-s5'
+                        ? 'ready'
+                        : scene.keyframeImage?.includes('pilot_jingwei_collage_')
+                          ? 'idle'
+                          : scene.keyframeStatus,
+                  };
+                }
+                return {
+                  ...scene,
+                  referenceMode: scene.referenceMode ?? freshScene.referenceMode ?? 'full',
+                };
+              }),
+              updatedAt: Date.now(),
+            };
+            void saveProjectToDb(migrated);
+            return migrated;
+          }
+
+          // Preserve fresh pilot cover image path and backfill default referenceMode for legacy saved scenes
           return {
             ...existing,
             coverImage: def.coverImage,
+            scenes: existing.scenes.map((scene) =>
+              scene.referenceMode
+                ? scene
+                : {
+                    ...scene,
+                    referenceMode: defaultSceneById.get(scene.id)?.referenceMode ?? 'full',
+                  }
+            ),
           };
         });
         const customSaved = saved

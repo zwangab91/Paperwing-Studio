@@ -30,6 +30,25 @@ export default function App() {
       if (!mounted || saved.length === 0) return;
       setProjects((defaults) => {
         const savedById = new Map(saved.map((p) => [p.id, p]));
+        const normalizeLegacyScene = (
+          scene: StoryProject['scenes'][number] & { captionEn?: string; captionZh?: string },
+          language: StoryLanguage,
+          fallbackMode?: StoryProject['scenes'][number]['referenceMode']
+        ) => {
+          const translationText =
+            typeof scene.translationText === 'string'
+              ? scene.translationText
+              : language === 'zh'
+                ? scene.captionEn || ''
+                : scene.captionZh || '';
+          const { captionEn: _cEn, captionZh: _cZh, ...rest } = scene;
+          return {
+            ...rest,
+            translationText,
+            referenceMode: rest.referenceMode ?? fallbackMode ?? 'auto',
+          };
+        };
+
         const mergedPilots = defaults.map((def) => {
           const existing = savedById.get(def.id);
           if (!existing) return def;
@@ -52,24 +71,27 @@ export default function App() {
               referenceSheetImage: undefined,
               referenceSheetStatus: 'idle',
               referenceSheetError: undefined,
-              scenes: existing.scenes.map((scene) => {
+              scenes: existing.scenes.map((rawScene) => {
+                const scene = normalizeLegacyScene(
+                  rawScene,
+                  existing.language,
+                  defaultSceneById.get(rawScene.id)?.referenceMode
+                );
                 const freshScene = defaultSceneById.get(scene.id);
-                if (!freshScene) {
-                  return {
-                    ...scene,
-                    referenceMode: scene.referenceMode ?? 'full',
-                  };
-                }
-                // Upgrade scenes 3-5 (which depict Jingwei) to the accurate crow/white-beak/red-feet copy & cover
+                if (!freshScene) return scene;
                 if (scene.id === 'jw-s3' || scene.id === 'jw-s4' || scene.id === 'jw-s5') {
+                  const narrationChanged = scene.narrationText !== freshScene.narrationText;
                   return {
                     ...scene,
                     narrationText: freshScene.narrationText,
-                    captionEn: freshScene.captionEn,
-                    captionZh: freshScene.captionZh,
+                    translationText: freshScene.translationText,
                     visualPrompt: freshScene.visualPrompt,
                     motionPrompt: freshScene.motionPrompt,
                     referenceMode: freshScene.referenceMode,
+                    narrationAudio: narrationChanged ? undefined : scene.narrationAudio,
+                    narrationDurationSec: narrationChanged ? undefined : scene.narrationDurationSec,
+                    recordedNarrationText: narrationChanged ? undefined : scene.recordedNarrationText,
+                    narrationStatus: narrationChanged ? 'idle' : scene.narrationStatus,
                     keyframeImage:
                       scene.id === 'jw-s5'
                         ? def.coverImage
@@ -84,10 +106,7 @@ export default function App() {
                           : scene.keyframeStatus,
                   };
                 }
-                return {
-                  ...scene,
-                  referenceMode: scene.referenceMode ?? freshScene.referenceMode ?? 'full',
-                };
+                return scene;
               }),
               updatedAt: Date.now(),
             };
@@ -95,22 +114,24 @@ export default function App() {
             return migrated;
           }
 
-          // Preserve fresh pilot cover image path and backfill default referenceMode for legacy saved scenes
           return {
             ...existing,
             coverImage: def.coverImage,
-            scenes: existing.scenes.map((scene) =>
-              scene.referenceMode
-                ? scene
-                : {
-                    ...scene,
-                    referenceMode: defaultSceneById.get(scene.id)?.referenceMode ?? 'full',
-                  }
+            scenes: existing.scenes.map((rawScene) =>
+              normalizeLegacyScene(
+                rawScene,
+                existing.language,
+                defaultSceneById.get(rawScene.id)?.referenceMode
+              )
             ),
           };
         });
         const customSaved = saved
           .filter((p) => !p.isPilot)
+          .map((proj) => ({
+            ...proj,
+            scenes: proj.scenes.map((rawScene) => normalizeLegacyScene(rawScene, proj.language)),
+          }))
           .sort((a, b) => b.updatedAt - a.updatedAt);
         return [...mergedPilots, ...customSaved];
       });
@@ -201,8 +222,7 @@ export default function App() {
           index: 1,
           title: 'Opening Scene',
           narrationText: input.sourceText.slice(0, 140),
-          captionEn: input.language === 'en' ? input.sourceText.slice(0, 140) : '',
-          captionZh: input.language === 'zh' ? input.sourceText.slice(0, 140) : '',
+          translationText: '',
           visualPrompt: `Opening picture-book collage scene introducing "${input.title}" in hand-painted acrylic tissue-paper cutouts on clean archival cream paper.`,
           motionPrompt: 'Gentle 2D paper-cutout stop-motion animation.',
           backgroundTone: 'daylight-paper',

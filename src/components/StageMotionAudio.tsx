@@ -68,6 +68,7 @@ export function StageMotionAudio({
       updateScene(scene.id, {
         narrationAudio: result.audioDataUrl,
         narrationDurationSec: duration,
+        recordedNarrationText: scene.narrationText,
         narrationStatus: 'ready',
         narrationError: undefined,
       });
@@ -413,9 +414,18 @@ export function StageMotionAudio({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="block text-[11px] font-medium text-[#57534E]">
-                      Voiceover Script ({project.language === 'zh' ? 'Mandarin Chinese' : 'English'})
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-[11px] font-medium text-[#57534E]">
+                        Voiceover & Caption Script ({project.language === 'zh' ? 'Mandarin Chinese' : 'English'})
+                      </label>
+                      {scene.narrationAudio &&
+                        scene.recordedNarrationText !== undefined &&
+                        scene.recordedNarrationText !== scene.narrationText && (
+                          <span className="text-[11px] font-medium text-[#D63A2A]">
+                            Script edited — re-record voice to match
+                          </span>
+                        )}
+                    </div>
                     <textarea
                       rows={2}
                       value={scene.narrationText}

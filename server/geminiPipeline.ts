@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -100,9 +100,9 @@ export function compileCarleStyleBlock(
     'storybook-mixed': 'clean archival cream-white board for daylight scenes and rich layered painted tissue paper for dusk or night',
   };
 
-  const swatches = (styleProfile.palette || [])
-    .map((s) => `${s.name} (${s.hex}) for ${s.usage}`)
-    .join('; ');
+  const swatches = includeCharacterBible
+    ? (styleProfile.palette || []).map((s) => `${s.name} (${s.hex}) for ${s.usage}`).join('; ')
+    : (styleProfile.palette || []).map((s) => s.hex).filter(Boolean).join(', ');
 
   return [
     'ART STYLE — ERIC CARLE "THE VERY HUNGRY CATERPILLAR" PICTURE-BOOK COLLAGE:',
@@ -112,8 +112,14 @@ export function compileCarleStyleBlock(
     includeCharacterBible && styleProfile.characterBible
       ? `- Character Design Lookup (apply ONLY to characters explicitly mentioned in the scene composition; never insert unmentioned characters): ${styleProfile.characterBible}.`
       : '',
-    swatches ? `- Painted paper swatch palette: ${swatches}.` : '',
-    styleProfile.styleNotes ? `- Art direction notes: ${styleProfile.styleNotes}` : '',
+    swatches
+      ? includeCharacterBible
+        ? `- Painted paper swatch palette: ${swatches}.`
+        : `- Painted paper pigment hex palette (use colors naturally for this scene only): ${swatches}.`
+      : '',
+    includeCharacterBible && styleProfile.styleNotes
+      ? `- Art direction notes: ${styleProfile.styleNotes}`
+      : '',
     '- Strict constraints: Authentic 2D children’s picture-book collage illustration ONLY. Absolutely NO 3D CGI, NO glossy plastic rendering, NO digital airbrush gradients, NO photographic realism, NO text, NO letters, NO captions, NO watermarks.',
   ]
     .filter(Boolean)
@@ -193,101 +199,112 @@ Summarize exact canonical facts (including original classical quotes if it is a 
 
   const systemInstruction = `You are a master children's picture-book director adapting stories into animated 2D paper-collage films in the exact artistic spirit of Eric Carle's "The Very Hungry Caterpillar" (Illuminated Films adaptation).
 Break the provided story into exactly ${count} poetic, visually distinct scenes.
-- Keep narrationText warm, rhythmic, and read-aloud friendly in the story's native language (${params.language === 'zh' ? 'Simplified Mandarin Chinese' : 'English'}).
-- Always provide BOTH captionEn (natural English subtitle) and captionZh (natural Simplified Chinese subtitle) for every scene.
+- Keep narrationText warm, rhythmic, and read-aloud friendly in the story's native language (${params.language === 'zh' ? 'Simplified Mandarin Chinese' : 'English'})—this single script is used for both voiceover narration and native on-screen captions.
+- Provide translationText as the natural ${params.language === 'zh' ? 'English' : 'Simplified Chinese'} translation of narrationText for bilingual subtitles.
 - Write visualPrompt and motionPrompt in vivid, concrete ENGLISH describing cut-paper shapes, hand-painted acrylic tissue-paper textures, scissor-cut edges, and gentle 2D cutout stop-motion movement.
 - Keep characters visually consistent across all scenes in characterBible.
-- If a Verified Canonical Fact Sheet is provided below, strictly honor its exact physical descriptions (species, silhouette, beak/feet/clothing colors, key props) across narrationText, captions, characterBible, palette, and every visualPrompt—correcting any contradictions in the draft.
-- For each scene, set referenceMode to "full" when the main character(s) described in characterBible appear in that scene, or "style-only" for pre-transformation, post-transformation, or scenic beats where those character(s) do NOT appear.
+- Keep styleNotes focused ONLY on paper textures, backdrops, lighting, and landscape motifs (do not repeat character anatomy in styleNotes).
+- If a Verified Canonical Fact Sheet is provided below, strictly honor its exact physical descriptions (species, silhouette, beak/feet/clothing colors, key props) across narrationText, translationText, characterBible, palette, and every visualPrompt—correcting any contradictions in the draft.
+- IMPORTANT for referenceMode: The Stage 2 Character Reference Sheet illustrates the story's primary iconic/transformed protagonist (for example, the Jingwei bird or the caterpillar). Set referenceMode to "style-only" for ANY scene where that primary reference-sheet protagonist does NOT explicitly appear in visualPrompt—including pre-transformation scenes (e.g., young Nüwa before transforming into the Jingwei bird, the egg before hatching), post-transformation scenes, or scenic/storm beats. Only set referenceMode to "full" when that main reference-sheet protagonist explicitly appears in visualPrompt.
 - Suggest 5 cohesive painted tissue-paper color swatches and a gentle 30-second acoustic storybook chamber music prompt (instrumental only, no vocals).`;
 
-  const userContent = [
+  const promptBeforeGrounding = [
     `Story Title: ${params.title} (${params.nativeTitle})`,
     `Native Language: ${params.language === 'zh' ? 'Chinese (Mandarin)' : 'English'}`,
     `Target Scene Count: ${count}`,
     '',
     'Source Story:',
     params.sourceText,
-    ...(verifiedFacts
-      ? ['', 'Verified Canonical Fact Sheet (from Google Search):', verifiedFacts]
-      : []),
   ].join('\n');
+
+  const promptAfterGrounding = verifiedFacts
+    ? [
+        promptBeforeGrounding,
+        '',
+        'Verified Canonical Fact Sheet (from Google Search):',
+        verifiedFacts,
+      ].join('\n')
+    : promptBeforeGrounding;
 
   const response = await withV1BetaFallback((ai) =>
     ai.models.generateContent({
       model: 'gemini-4-hydrogen',
-      contents: userContent,
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          characterBible: {
-            type: Type.STRING,
-            description:
-              'Detailed Eric Carle cut-paper character construction guide (shapes, colors, textures) to keep characters consistent across all scenes.',
-          },
-          styleNotes: {
-            type: Type.STRING,
-            description: 'Concise art-direction notes for paper backdrops, lighting, and signature visual motifs.',
-          },
-          musicPrompt: {
-            type: Type.STRING,
-            description:
-              'Instrumental 30-second gentle acoustic storybook chamber music prompt for Lyria (no vocals).',
-          },
-          palette: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                name: { type: Type.STRING },
-                hex: { type: Type.STRING },
-                usage: { type: Type.STRING },
+      contents: promptAfterGrounding,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            characterBible: {
+              type: Type.STRING,
+              description:
+                'Detailed Eric Carle cut-paper character construction guide (shapes, colors, textures) to keep characters consistent across all scenes.',
+            },
+            styleNotes: {
+              type: Type.STRING,
+              description: 'Concise art-direction notes for paper backdrops, lighting, and signature visual motifs.',
+            },
+            musicPrompt: {
+              type: Type.STRING,
+              description:
+                'Instrumental 30-second gentle acoustic storybook chamber music prompt for Lyria (no vocals).',
+            },
+            palette: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  name: { type: Type.STRING },
+                  hex: { type: Type.STRING },
+                  usage: { type: Type.STRING },
+                },
+                required: ['name', 'hex', 'usage'],
               },
-              required: ['name', 'hex', 'usage'],
+            },
+            scenes: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  narrationText: { type: Type.STRING },
+                  translationText: {
+                    type: Type.STRING,
+                    description:
+                      params.language === 'zh'
+                        ? 'Natural English translation of narrationText for bilingual subtitles.'
+                        : 'Natural Simplified Chinese translation of narrationText for bilingual subtitles.',
+                  },
+                  visualPrompt: { type: Type.STRING },
+                  motionPrompt: { type: Type.STRING },
+                  backgroundTone: {
+                    type: Type.STRING,
+                    description: 'One of: daylight-paper, moonlit-indigo, warm-dusk',
+                  },
+                  referenceMode: {
+                    type: Type.STRING,
+                    description:
+                      'Use "style-only" for any pre-transformation scene (e.g. human Nüwa before becoming the Jingwei bird), post-transformation scene, or scenic beat where the primary reference-sheet character does NOT appear in visualPrompt. Use "full" ONLY when that primary character explicitly appears in visualPrompt.',
+                  },
+                  durationSec: { type: Type.INTEGER },
+                },
+                required: [
+                  'title',
+                  'narrationText',
+                  'translationText',
+                  'visualPrompt',
+                  'motionPrompt',
+                  'backgroundTone',
+                  'referenceMode',
+                  'durationSec',
+                ],
+              },
             },
           },
-          scenes: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                title: { type: Type.STRING },
-                narrationText: { type: Type.STRING },
-                captionEn: { type: Type.STRING },
-                captionZh: { type: Type.STRING },
-                visualPrompt: { type: Type.STRING },
-                motionPrompt: { type: Type.STRING },
-                backgroundTone: {
-                  type: Type.STRING,
-                  description: 'One of: daylight-paper, moonlit-indigo, warm-dusk',
-                },
-                referenceMode: {
-                  type: Type.STRING,
-                  description:
-                    'Use "full" if the main character(s) from characterBible appear in this scene, or "style-only" for pre-transformation, post-transformation, or scenic beats where those character(s) do NOT appear.',
-                },
-                durationSec: { type: Type.INTEGER },
-              },
-              required: [
-                'title',
-                'narrationText',
-                'captionEn',
-                'captionZh',
-                'visualPrompt',
-                'motionPrompt',
-                'backgroundTone',
-                'referenceMode',
-                'durationSec',
-              ],
-            },
-          },
+          required: ['characterBible', 'styleNotes', 'musicPrompt', 'palette', 'scenes'],
         },
-        required: ['characterBible', 'styleNotes', 'musicPrompt', 'palette', 'scenes'],
       },
-    },
     })
   );
 
@@ -298,7 +315,10 @@ Break the provided story into exactly ${count} poetic, visually distinct scenes.
   const parsed = JSON.parse(rawText);
   return {
     ...parsed,
+    groundingNotes: verifiedFacts,
     groundingSources,
+    promptBeforeGrounding,
+    promptAfterGrounding,
   };
 }
 
@@ -346,6 +366,73 @@ ${styleBlock}`;
   throw new Error('No image was returned when generating the collage reference sheet.');
 }
 
+async function decideReferenceMode(params: {
+  visualPrompt: string;
+  characterBible: string;
+  refData: { data: string; mimeType: string } | null;
+}): Promise<'full' | 'style-only'> {
+  try {
+    const parts: Array<
+      | { text: string }
+      | { inlineData: { data: string; mimeType: string } }
+    > = [];
+
+    if (params.refData) {
+      parts.push({
+        inlineData: {
+          data: params.refData.data,
+          mimeType: params.refData.mimeType,
+        },
+      });
+    }
+
+    parts.push({
+      text: `You are deciding whether a storybook scene illustration should attach the character reference sheet and character bible, or use paper-texture-only mode to prevent unwanted character leakage.
+
+${params.refData ? 'Attached image: The project Character Reference Sheet.' : 'No reference sheet image is attached.'}
+Character Bible: ${params.characterBible || '(none)'}
+
+Current Scene Visual Prompt:
+${params.visualPrompt}
+
+Decision rules:
+- Set useCharacterReference to TRUE ONLY if the specific character(s) / form visibly depicted on the reference sheet (and described in the Character Bible) explicitly appear as subjects in the Current Scene Visual Prompt.
+- Set useCharacterReference to FALSE if the Current Scene Visual Prompt depicts:
+  1. Only landscapes, weather, ocean waves, buildings, or objects;
+  2. A pre-transformation form (e.g., human girl Nüwa before transforming into the Jingwei bird, or an egg before hatching into the caterpillar);
+  3. A post-transformation form (e.g., a cocoon, butterfly, or peach grove when the reference sheet shows the caterpillar or giant);
+  4. Different characters not depicted on the reference sheet.`,
+    });
+
+    const response = await withV1BetaFallback((ai) =>
+      ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite',
+        contents: { parts },
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              useCharacterReference: {
+                type: Type.BOOLEAN,
+                description:
+                  'True ONLY if the exact character form shown on the reference sheet explicitly appears in the scene visual prompt.',
+              },
+            },
+            required: ['useCharacterReference'],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim());
+    return parsed?.useCharacterReference === true ? 'full' : 'style-only';
+  } catch {
+    return 'full';
+  }
+}
+
 export async function generateSceneKeyframe(params: {
   storyTitle: string;
   sceneTitle: string;
@@ -359,7 +446,26 @@ export async function generateSceneKeyframe(params: {
   const model =
     params.imageQuality === 'high' ? 'gemini-nano-banana-2.1' : 'gemini-3.1-flash-lite-image';
 
-  const isStyleOnly = params.referenceMode === 'style-only';
+  const requestedMode: ReferenceMode =
+    params.referenceMode === 'full' || params.referenceMode === 'style-only'
+      ? params.referenceMode
+      : 'auto';
+
+  const candidateRefData =
+    requestedMode !== 'style-only' && params.referenceSheetImage
+      ? await resolveImageToInlineData(params.referenceSheetImage)
+      : null;
+
+  const resolvedReferenceMode: 'full' | 'style-only' =
+    requestedMode === 'auto'
+      ? await decideReferenceMode({
+          visualPrompt: params.visualPrompt,
+          characterBible: params.styleProfile?.characterBible || '',
+          refData: candidateRefData,
+        })
+      : requestedMode;
+
+  const isStyleOnly = resolvedReferenceMode === 'style-only';
 
   const backdropCue =
     params.backgroundTone === 'moonlit-indigo'
@@ -371,10 +477,7 @@ export async function generateSceneKeyframe(params: {
   const styleBlock = compileCarleStyleBlock(params.styleProfile, {
     includeCharacterBible: !isStyleOnly,
   });
-  const refData =
-    !isStyleOnly && params.referenceSheetImage
-      ? await resolveImageToInlineData(params.referenceSheetImage)
-      : null;
+  const refData = isStyleOnly ? null : candidateRefData;
 
   const parts: Array<
     | { text: string }
@@ -398,10 +501,14 @@ export async function generateSceneKeyframe(params: {
     ? 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, figures, and objects explicitly described in "Scene composition" below. Do NOT introduce any unmentioned characters, animals, birds, or creatures.'
     : 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, creatures, and objects explicitly mentioned in "Scene composition" below. NEVER copy or insert unmentioned characters, animals, birds, or extra figures from the reference sheet or Character Design Lookup.';
 
+  const sceneHeader = isStyleOnly
+    ? `Illustrate a full-bleed 16:9 storybook scene titled "${params.sceneTitle}".`
+    : `Illustrate a full-bleed 16:9 storybook scene from "${params.storyTitle}" — "${params.sceneTitle}".`;
+
   const prompt = [
     referenceInstruction,
     castingRule,
-    `Illustrate a full-bleed 16:9 storybook scene from "${params.storyTitle}" — "${params.sceneTitle}".`,
+    sceneHeader,
     `Scene composition: ${params.visualPrompt}`,
     `Backdrop guidance: ${backdropCue}`,
     '',
@@ -431,6 +538,7 @@ export async function generateSceneKeyframe(params: {
       return {
         imageDataUrl: `data:${mimeType};base64,${part.inlineData.data}`,
         modelUsed: model,
+        resolvedReferenceMode,
       };
     }
   }

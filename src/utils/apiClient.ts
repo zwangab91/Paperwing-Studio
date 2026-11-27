@@ -28,12 +28,14 @@ export interface StoryboardApiResponse {
   styleNotes: string;
   musicPrompt: string;
   palette: PaletteSwatch[];
+  groundingNotes?: string;
   groundingSources?: GroundingSource[];
+  promptBeforeGrounding?: string;
+  promptAfterGrounding?: string;
   scenes: Array<{
     title: string;
     narrationText: string;
-    captionEn: string;
-    captionZh: string;
+    translationText: string;
     visualPrompt: string;
     motionPrompt: string;
     backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
@@ -74,11 +76,11 @@ export function requestSceneKeyframe(
   },
   signal?: AbortSignal
 ) {
-  return postJson<{ imageDataUrl: string; modelUsed: string }>(
-    '/api/pipeline/keyframe',
-    params,
-    signal
-  );
+  return postJson<{
+    imageDataUrl: string;
+    modelUsed: string;
+    resolvedReferenceMode: 'full' | 'style-only';
+  }>('/api/pipeline/keyframe', params, signal);
 }
 
 export function requestSceneVideo(

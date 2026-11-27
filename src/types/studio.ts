@@ -6,7 +6,7 @@ export type CaptionMode = 'native' | 'bilingual' | 'en' | 'zh' | 'off';
 
 export type MotionMode = 'cutout-2d' | 'ai-video';
 
-export type ReferenceMode = 'full' | 'style-only';
+export type ReferenceMode = 'auto' | 'full' | 'style-only';
 
 export type AssetStatus = 'idle' | 'generating' | 'ready' | 'error';
 
@@ -34,12 +34,12 @@ export interface StoryScene {
   index: number;
   title: string;
   narrationText: string;
-  captionEn: string;
-  captionZh: string;
+  translationText: string;
   visualPrompt: string;
   motionPrompt: string;
   backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
   referenceMode?: ReferenceMode;
+  lastResolvedReferenceMode?: 'full' | 'style-only';
   durationSec: number;
   keyframeImage?: string;
   keyframeStatus: AssetStatus;
@@ -51,6 +51,7 @@ export interface StoryScene {
   motionMode: MotionMode;
   narrationAudio?: string;
   narrationDurationSec?: number;
+  recordedNarrationText?: string;
   narrationStatus: AssetStatus;
   narrationError?: string;
 }
@@ -58,6 +59,16 @@ export interface StoryScene {
 export interface GroundingSource {
   title: string;
   uri: string;
+}
+
+export interface GroundingTrace {
+  notes: string;
+  sources: GroundingSource[];
+  promptBeforeGrounding: string;
+  promptAfterGrounding: string;
+  characterBibleBefore?: string;
+  characterBibleAfter?: string;
+  generatedAt: number;
 }
 
 export interface StoryProject {
@@ -73,6 +84,7 @@ export interface StoryProject {
   targetSceneCount: number;
   useSearchGrounding?: boolean;
   groundingSources?: GroundingSource[];
+  groundingTrace?: GroundingTrace;
   voiceName: VoiceName;
   imageQuality: ImageQualityTier;
   videoClipDuration: '5s' | '8s';

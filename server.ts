@@ -99,7 +99,8 @@ async function startServer() {
         styleProfile,
         imageQuality: imageQuality === 'high' ? 'high' : 'standard',
         referenceSheetImage: typeof referenceSheetImage === 'string' ? referenceSheetImage : undefined,
-        referenceMode: referenceMode === 'style-only' ? 'style-only' : 'full',
+        referenceMode:
+          referenceMode === 'style-only' || referenceMode === 'full' ? referenceMode : 'auto',
       });
       res.json(result);
     } catch (error) {

@@ -10,7 +10,7 @@ A guided, five-stage creative studio that transforms any story into narrated, ac
 - **Pilot Benchmark Suite**: Ships ready to test and compare with four complete pilot stories spanning Western fables and classical Chinese mythology:
   1. **The Very Hungry Caterpillar** *(EN)* — reference benchmark following the moonlit egg, fruit collage holes, cocoon, and painted butterfly transformation.
   2. **Little Red Riding Hood** *(EN)* — scarlet painted cloak, layered woodland pine trees, cottage threshold, and storybook rescue.
-  3. **精卫填海 (Jingwei Fills the Sea)** *(ZH)* — Emperor Yan’s daughter reborn as the crow-shaped Jingwei bird (*其状如乌，文首，白喙，赤足* — patterned crown, pure white beak, crimson-red talons) carrying painted twigs and pebbles across an indigo brushstroke sea.
+  3. **精卫填海 (Jingwei Fills the Sea)** *(ZH)* — Emperor Yan’s daughter reborn as the crow-like Jingwei bird with a patterned crown, white beak, and red feet (*《山海经·北山经》*: 其状如乌，文首，白喙，赤足) carrying painted twigs and pebbles across an indigo brushstroke sea.
   4. **夸父逐日 (Kuafu Chases the Sun)** *(ZH)* — giant Kuafu striding across paper-cut mountain ridges in pursuit of a blazing collage sun, ending in a blooming peach-blossom grove.
   - Users can also author or paste **any custom story** (English or Chinese) to run through the exact same pipeline.
 - **Core Product Specifications**:
@@ -29,13 +29,14 @@ A guided, five-stage creative studio that transforms any story into narrated, ac
 - Users can jump directly into any pilot’s pipeline (**Open Pipeline**), launch an instant cinema preview (**Preview**), or open **New Custom Story** to paste a custom English or Chinese manuscript, choose a target beat count (`4`, `5`, or `6`), and initialize a fresh project saved locally in IndexedDB.
 
 ### Stage 01 — Story & Beat Breakdown
-- Accepts any pilot story or custom manuscript (English or Mandarin Chinese), target beat count (`4`–`6`), and an optional **Verify canonical details with Google Search** toggle (`tools: [{ googleSearch: {} }]` pre-check returning clickable web citations).
+- Accepts any pilot story or custom manuscript (English or Mandarin Chinese) and target beat count (`4`–`6`), with an optional **Google Search Grounding** toggle (`tools: [{ googleSearch: {} }]`) to verify canonical details for classical myths and folktales before storyboarding.
+- When Google Search grounding runs, displays a collapsible **Google Search Grounding Notes & Prompt Trace** panel showing the verified grounding notes, clickable source citations, and side-by-side **Before vs. After** comparison tabs for both the **Storyboard Prompt** and **Character Bible Output**.
 - Invokes `gemini-4-hydrogen` with a strict JSON `responseSchema` to generate:
-  - Scene-by-scene native narration (`narrationText`)
-  - Paired bilingual subtitles (`captionEn` and `captionZh`)
+  - Unified native storyteller script (`narrationText`, shared by voiceover and native on-screen captions)
+  - Paired concise translated subtitle (`translationText`, English for Chinese stories and Simplified Chinese for English stories)
   - Concrete English collage illustration prompts (`visualPrompt`)
   - Cutout stop-motion choreography cues (`motionPrompt`)
-  - Backdrop lighting mood (`daylight-paper` | `moonlit-indigo` | `warm-dusk`), per-scene reference mode (`full` | `style-only`), and target duration
+  - Per-scene default `referenceMode` (`auto` | `full` | `style-only`), backdrop lighting mood (`daylight-paper` | `moonlit-indigo` | `warm-dusk`), and target duration
   - Story-level `characterBible`, `styleNotes`, 5-swatch painted paper `palette`, and `musicPrompt`.
 - Every beat field is editable inline, and scenes can be added or removed manually.
 
@@ -49,9 +50,10 @@ A guided, five-stage creative studio that transforms any story into narrated, ac
 
 ### Stage 03 — Reference-Anchored Scene Keyframes
 - Generates 16:9 collage plates per beat (individually or via a sequential, cancellable batch queue).
-- **Visual Continuity & Subject Casting Safeguards**: Each scene offers a **Reference Mode** toggle:
-  - **`Style & Characters`** (`full`): Injects the Stage 2 Master Reference Sheet (or pilot reference plate) as multimodal `inlineData` alongside `characterBible`, with an explicit **Subject Casting Rule** treating the sheet strictly as a visual design lookup for characters mentioned in that beat's `visualPrompt`.
-  - **`Paper Texture Only`** (`style-only`): Omits both the character reference image and `characterBible` while preserving the Eric Carle tissue-paper materiality, 5 pigment swatches, and art direction notes—preventing character leakage on pre-transformation or scenic beats (such as Nüwa's boat before transforming into the Jingwei bird, or the caterpillar's cocoon).
+- **Visual Continuity & Subject-Casting Safeguards**: Supports a per-scene 3-way **Reference Mode** (`Auto` | `Style & Characters` | `Paper Texture Only`).
+  - In `Auto` mode, a fast multimodal classifier (`gemini-3.1-flash-lite`, `ThinkingLevel.MINIMAL`) inspects the Stage 2 Reference Sheet alongside the scene’s visual prompt to choose `full` (`Style & Characters`) only when the reference-sheet character actually appears in that beat, or `style-only` (`Paper Texture Only`) when the scene depicts a different character, transformation stage, or pure landscape.
+  - In `Style & Characters` (`full`) mode, the Stage 2 Reference Sheet is injected as multimodal `inlineData` with strict subject-casting rules and full `characterBible` alignment.
+  - In `Paper Texture Only` (`style-only`) mode, `compileCarleStyleBlock` strips `characterBible` and omits the character sheet image so the model preserves the painted acrylic paper craft and palette without hallucinating unintended cast members.
 - Supports inline prompt editing, per-scene regeneration, model tier selection (`Flash Lite` vs `Nano Banana 2.1`), and fullscreen lightbox inspection.
 
 ### Stage 04 — Hybrid Video Animation & Audio Production
@@ -148,7 +150,7 @@ Every visual generation call (Stage 2 Reference Sheet and Stage 3 Scene Keyframe
 1. **Material Medium**: Flat 2D collage assembled exclusively from hand-painted acrylic tissue paper with visible brush bristles, sponge-stamped mottling, and comb-scraped surface grain.
 2. **Cutout Craft**: Imperfect scissor-cut or hand-torn deckle edges with translucent overlap where layered tissue strips cross.
 3. **Archival Backdrop**: Matte archival cream-white studio board for daylight scenes, mottled Prussian/midnight indigo painted paper for nocturnal beats, or translucent amber/rose washes for dusk.
-4. **Scoped Character & Pigment Lock**: Injects the exact 5-color swatch hex/usage mappings on every beat, and conditionally includes `characterBible` as a strict character design lookup only when `referenceMode === 'full'`.
+4. **Character & Pigment Lock**: Injects the exact 5-color swatch hex/usage mappings on every beat, and conditionally includes `characterBible` when `includeCharacterBible` is enabled (Stage 2 sheet and Stage 3 `Style & Characters` mode), omitting it in Stage 3 `Paper Texture Only` beats to prevent unintended character bleed.
 5. **Negative Constraints**: Strictly excludes 3D CGI, glossy plastic shading, digital airbrush gradients, photographic realism, embedded text, letters, and watermarks.
 
 ### REST API & Model Matrix
@@ -156,17 +158,17 @@ Every visual generation call (Stage 2 Reference Sheet and Stage 3 Scene Keyframe
 | Endpoint | Model | API Version | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET /api/health` | — | — | Server readiness and `GEMINI_API_KEY` presence check |
-| `POST /api/pipeline/storyboard` | `gemini-4-hydrogen` | `v1beta` / `v1` fallback | Structured JSON beat breakdown, bilingual captions, palette, music prompt |
+| `POST /api/pipeline/storyboard` | `gemini-4-hydrogen` (+ optional Google Search tool) | `v1beta` / `v1` fallback | Optional Search grounding trace + structured JSON beat breakdown, unified script & translation, palette, music prompt |
 | `POST /api/pipeline/style-sheet` | `gemini-3.1-flash-lite-image` or `gemini-nano-banana-2.1` | `v1beta` / `v1` fallback | 16:9 character & 5-swatch painted tissue-paper reference plate |
-| `POST /api/pipeline/keyframe` | `gemini-3.1-flash-lite-image` or `gemini-nano-banana-2.1` | `v1beta` / `v1` fallback | Reference-anchored 16:9 scene collage keyframe |
+| `POST /api/pipeline/keyframe` | `gemini-3.1-flash-lite-image` or `gemini-nano-banana-2.1` (+ `gemini-3.1-flash-lite` for `Auto` routing) | `v1beta` / `v1` fallback | Reference-anchored or texture-only 16:9 scene collage keyframe |
 | `POST /api/pipeline/animate` | `gemini-omni-1.2-flash` | `v1beta` (`ai.interactions.create`) | 16:9 720p (`5s` or `8s`) image-to-video paper-cutout animation |
 | `POST /api/pipeline/narration` | `gemini-3.8-flash-lite-tts` | `v1beta` / `v1` fallback | Native English/Mandarin storyteller WAV voiceover (`24kHz` mono) |
 | `POST /api/pipeline/music` | `lyria-3-clip-preview` | `v1beta` (`generateContentStream`) | 30-second instrumental acoustic chamber storybook score (MP3) |
 
 ### Core Data Model
 
-- **`StoryProject`** (`src/types/studio.ts`): Holds `id`, `slug`, `title`, `nativeTitle`, `language` (`'en' | 'zh'`), `isPilot`, `coverImage`, `sourceText`, `targetSceneCount`, `voiceName`, `imageQuality`, `videoClipDuration`, `styleProfile`, `referenceSheetImage`, `musicPrompt`, `musicAudio`, `musicVolume`, `captionMode`, and `scenes: StoryScene[]`.
-- **`StoryScene`**: Holds `id`, `index`, `title`, `narrationText`, `captionEn`, `captionZh`, `visualPrompt`, `motionPrompt`, `backgroundTone`, `referenceMode` (`'full' | 'style-only'`), `durationSec`, `keyframeImage`, `videoClipUrl`, `videoInteractionId`, `motionMode` (`'cutout-2d' | 'ai-video'`), `narrationAudio`, `narrationDurationSec`, and independent per-asset status/error flags (`idle | generating | ready | error`).
+- **`StoryProject`** (`src/types/studio.ts`): Holds `id`, `slug`, `title`, `nativeTitle`, `language` (`'en' | 'zh'`), `isPilot`, `coverImage`, `sourceText`, `targetSceneCount`, `useSearchGrounding`, `groundingSources`, `groundingTrace`, `voiceName`, `imageQuality`, `videoClipDuration`, `styleProfile`, `referenceSheetImage`, `musicPrompt`, `musicAudio`, `musicVolume`, `captionMode`, and `scenes: StoryScene[]`.
+- **`StoryScene`**: Holds `id`, `index`, `title`, `narrationText`, `translationText`, `visualPrompt`, `motionPrompt`, `backgroundTone`, `referenceMode` (`'auto' | 'full' | 'style-only'`), `lastResolvedReferenceMode` (`'full' | 'style-only'`), `durationSec`, `keyframeImage`, `videoClipUrl`, `videoInteractionId`, `motionMode` (`'cutout-2d' | 'ai-video'`), `narrationAudio`, `recordedNarrationText`, `narrationDurationSec`, and independent per-asset status/error flags (`idle | generating | ready | error`).
 
 ### Interactive Component & State Mapping
 

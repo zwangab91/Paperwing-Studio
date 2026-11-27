@@ -193,6 +193,14 @@ export function StageScreeningRoom({
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, timeline.totalDuration]);
 
+  // Reset playback state cleanly when switching to a different story
+  useEffect(() => {
+    setIsPlaying(false);
+    setCurrentTime(0);
+    narrationAudioRef.current?.pause();
+    musicAudioRef.current?.pause();
+  }, [project.id]);
+
   // Synchronize AI video playback + Narration + Acoustic Music
   useEffect(() => {
     // Pause all non-active cached videos
@@ -248,7 +256,14 @@ export function StageScreeningRoom({
         musEl.pause();
       }
     }
-  }, [isPlaying, activeSegmentIndex, isMuted, project.musicAudio, project.musicVolume]);
+  }, [
+    isPlaying,
+    activeSegmentIndex,
+    activeSegment?.scene.narrationAudio,
+    isMuted,
+    project.musicAudio,
+    project.musicVolume,
+  ]);
 
   // Cleanup audio on unmount
   useEffect(() => {

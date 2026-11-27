@@ -1,4 +1,14 @@
-import { ArrowRight, ExternalLink, Globe, Loader2, Plus, Trash2, Wand2 } from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Globe,
+  Loader2,
+  Plus,
+  Trash2,
+  Wand2,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { StoryLanguage, StoryProject, StoryScene } from '../types/studio';
 import { requestStoryboard } from '../utils/apiClient';
@@ -12,6 +22,8 @@ interface StageStoryBeatsProps {
 export function StageStoryBeats({ project, onUpdateProject, onNextStage }: StageStoryBeatsProps) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showPromptDiff, setShowPromptDiff] = useState(true);
+  const [diffTab, setDiffTab] = useState<'prompt' | 'character-bible'>('prompt');
 
   const handleGenerateStoryboard = async () => {
     setError(null);
@@ -31,15 +43,14 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         index: idx + 1,
         title: scene.title,
         narrationText: scene.narrationText,
-        captionEn: scene.captionEn,
-        captionZh: scene.captionZh,
+        translationText: scene.translationText || '',
         visualPrompt: scene.visualPrompt,
         motionPrompt: scene.motionPrompt,
         backgroundTone:
           scene.backgroundTone === 'moonlit-indigo' || scene.backgroundTone === 'warm-dusk'
             ? scene.backgroundTone
             : 'daylight-paper',
-        referenceMode: scene.referenceMode === 'style-only' ? 'style-only' : 'full',
+        referenceMode: 'auto',
         durationSec: Math.max(4, Math.min(10, Number(scene.durationSec) || 6)),
         keyframeStatus: 'idle',
         videoStatus: 'idle',
@@ -47,19 +58,41 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         narrationStatus: 'idle',
       }));
 
-      onUpdateProject((prev) => ({
-        ...prev,
-        musicPrompt: result.musicPrompt || prev.musicPrompt,
-        groundingSources: result.groundingSources ?? [],
-        styleProfile: {
-          ...prev.styleProfile,
-          characterBible: result.characterBible || prev.styleProfile.characterBible,
-          styleNotes: result.styleNotes || prev.styleProfile.styleNotes,
-          palette: result.palette?.length ? result.palette.slice(0, 5) : prev.styleProfile.palette,
-        },
-        scenes: nextScenes,
-        updatedAt: Date.now(),
-      }));
+      onUpdateProject((prev) => {
+        const nextCharacterBible = result.characterBible || prev.styleProfile.characterBible;
+        const hasGroundingTrace = Boolean(
+          result.groundingNotes ||
+            (result.groundingSources && result.groundingSources.length > 0) ||
+            (result.promptBeforeGrounding && result.promptAfterGrounding)
+        );
+        return {
+          ...prev,
+          musicPrompt: result.musicPrompt || prev.musicPrompt,
+          groundingSources: result.groundingSources ?? [],
+          groundingTrace: hasGroundingTrace
+            ? {
+                notes: result.groundingNotes || '',
+                sources: result.groundingSources ?? [],
+                promptBeforeGrounding: result.promptBeforeGrounding || '',
+                promptAfterGrounding: result.promptAfterGrounding || '',
+                characterBibleBefore: prev.styleProfile.characterBible,
+                characterBibleAfter: nextCharacterBible,
+                generatedAt: Date.now(),
+              }
+            : undefined,
+          styleProfile: {
+            ...prev.styleProfile,
+            characterBible: nextCharacterBible,
+            styleNotes: result.styleNotes || prev.styleProfile.styleNotes,
+            palette: result.palette?.length ? result.palette.slice(0, 5) : prev.styleProfile.palette,
+          },
+          scenes: nextScenes,
+          updatedAt: Date.now(),
+        };
+      });
+      if (result.groundingNotes) {
+        setShowPromptDiff(true);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to generate storyboard.');
     } finally {
@@ -83,12 +116,11 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         index: nextIndex,
         title: `Scene ${nextIndex}`,
         narrationText: '',
-        captionEn: '',
-        captionZh: '',
+        translationText: '',
         visualPrompt: '',
         motionPrompt: 'Gentle 2D paper-cutout stop-motion animation.',
         backgroundTone: 'daylight-paper',
-        referenceMode: 'full',
+        referenceMode: 'auto',
         durationSec: 6,
         keyframeStatus: 'idle',
         videoStatus: 'idle',
@@ -265,26 +297,155 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           </button>
         </div>
 
-        {project.groundingSources && project.groundingSources.length > 0 && (
-          <div className="border-t border-[#E4E1DA] pt-3 space-y-1.5">
-            <p className="text-[11px] font-medium text-[#57534E]">
-              Verified via Google Search ({project.groundingSources.length} source
-              {project.groundingSources.length === 1 ? '' : 's'})
-            </p>
-            <div className="flex flex-wrap gap-x-4 gap-y-1">
-              {project.groundingSources.slice(0, 6).map((src) => (
-                <a
-                  key={src.uri}
-                  href={src.uri}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-[#18181B] underline decoration-[#E4E1DA] underline-offset-2 hover:decoration-[#18181B]"
-                >
-                  <span className="max-w-[240px] truncate">{src.title}</span>
-                  <ExternalLink className="h-3 w-3 text-[#57534E] shrink-0" />
-                </a>
-              ))}
+        {(project.groundingTrace || (project.groundingSources && project.groundingSources.length > 0)) && (
+          <div className="border-t border-[#E4E1DA] pt-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-[#18181B]">
+                  {project.groundingTrace?.notes
+                    ? 'Google Search Grounding Notes & Prompt Trace'
+                    : 'Last Storyboard Prompt Trace'}
+                </p>
+                <p className="text-[11px] text-[#57534E]">
+                  {project.groundingTrace?.notes
+                    ? 'Inspect the exact canonical notes retrieved from Google Search and compare the prompt before vs. after grounding.'
+                    : 'Search grounding was off for the last generation (before and after prompts are identical).'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowPromptDiff((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#F2F0EB] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {showPromptDiff ? (
+                  <>
+                    Hide Details
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    Show Grounding & Prompt Diff
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
             </div>
+
+            {showPromptDiff && (
+              <div className="space-y-4">
+                {project.groundingTrace?.notes && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-[#57534E]">
+                      Search Grounding Notes (Verified Canonical Fact Sheet)
+                    </p>
+                    <div className="max-h-56 overflow-y-auto rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] p-3.5 text-xs leading-relaxed text-[#18181B] whitespace-pre-wrap">
+                      {project.groundingTrace.notes}
+                    </div>
+                  </div>
+                )}
+
+                {((project.groundingTrace?.sources && project.groundingTrace.sources.length > 0) ||
+                  (project.groundingSources && project.groundingSources.length > 0)) && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-[#57534E]">
+                      Google Search Sources (
+                      {(project.groundingTrace?.sources || project.groundingSources || []).length})
+                    </p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1">
+                      {(project.groundingTrace?.sources || project.groundingSources || [])
+                        .slice(0, 8)
+                        .map((src) => (
+                          <a
+                            key={src.uri}
+                            href={src.uri}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-[#18181B] underline decoration-[#E4E1DA] underline-offset-2 hover:decoration-[#18181B]"
+                          >
+                            <span className="max-w-[260px] truncate">{src.title}</span>
+                            <ExternalLink className="h-3 w-3 text-[#57534E] shrink-0" />
+                          </a>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                {project.groundingTrace && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-[#57534E]">
+                        Before vs. After Grounded Search Modification
+                      </span>
+                      <div className="inline-flex rounded-lg bg-[#F2F0EB] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setDiffTab('prompt')}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            diffTab === 'prompt'
+                              ? 'bg-white text-[#18181B] shadow-xs'
+                              : 'text-[#57534E] hover:text-[#18181B]'
+                          }`}
+                        >
+                          Storyboard Prompt
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDiffTab('character-bible')}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            diffTab === 'character-bible'
+                              ? 'bg-white text-[#18181B] shadow-xs'
+                              : 'text-[#57534E] hover:text-[#18181B]'
+                          }`}
+                        >
+                          Character Bible Output
+                        </button>
+                      </div>
+                    </div>
+
+                    {diffTab === 'prompt' ? (
+                      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                        <div className="space-y-1">
+                          <p className="font-mono text-[11px] text-[#57534E]">
+                            Before Grounding (Base Prompt)
+                          </p>
+                          <pre className="max-h-64 overflow-y-auto rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] p-3 font-mono text-[11px] leading-relaxed text-[#18181B] whitespace-pre-wrap break-words">
+                            {project.groundingTrace.promptBeforeGrounding || '(not recorded)'}
+                          </pre>
+                        </div>
+                        <div className="space-y-1">
+                          <p className="font-mono text-[11px] text-[#D63A2A]">
+                            After Grounding (Prompt Sent to Storyboard Model)
+                          </p>
+                          <pre className="max-h-64 overflow-y-auto rounded-lg border border-[#E4E1DA] bg-white p-3 font-mono text-[11px] leading-relaxed text-[#18181B] whitespace-pre-wrap break-words">
+                            {project.groundingTrace.promptAfterGrounding || '(not recorded)'}
+                          </pre>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                        <div className="space-y-1">
+                          <p className="font-mono text-[11px] text-[#57534E]">
+                            Character Bible (Before)
+                          </p>
+                          <div className="max-h-56 overflow-y-auto rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] p-3 text-xs leading-relaxed text-[#18181B] whitespace-pre-wrap">
+                            {project.groundingTrace.characterBibleBefore || '(none)'}
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <p className="font-mono text-[11px] text-[#D63A2A]">
+                            Character Bible (After Grounded Generation)
+                          </p>
+                          <div className="max-h-56 overflow-y-auto rounded-lg border border-[#E4E1DA] bg-white p-3 text-xs leading-relaxed text-[#18181B] whitespace-pre-wrap">
+                            {project.groundingTrace.characterBibleAfter || '(none)'}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -385,7 +546,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
                 <div className="space-y-3">
                   <div className="space-y-1">
                     <label className="block text-xs font-medium text-[#57534E]">
-                      Narration Script ({project.language === 'zh' ? '中文' : 'English'})
+                      Voiceover & Caption Script ({project.language === 'zh' ? '中文' : 'English'})
                     </label>
                     <textarea
                       rows={2}
@@ -395,25 +556,21 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="space-y-1">
-                      <label className="block text-xs font-medium text-[#57534E]">English Caption</label>
-                      <input
-                        type="text"
-                        value={scene.captionEn}
-                        onChange={(e) => updateScene(scene.id, { captionEn: e.target.value })}
-                        className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="block text-xs font-medium text-[#57534E]">Chinese Caption (中文)</label>
-                      <input
-                        type="text"
-                        value={scene.captionZh}
-                        onChange={(e) => updateScene(scene.id, { captionZh: e.target.value })}
-                        className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
-                      />
-                    </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-[#57534E]">
+                      Translated Subtitle ({project.language === 'zh' ? 'English' : '中文'})
+                    </label>
+                    <input
+                      type="text"
+                      value={scene.translationText}
+                      onChange={(e) => updateScene(scene.id, { translationText: e.target.value })}
+                      placeholder={
+                        project.language === 'zh'
+                          ? 'Optional English translation for bilingual captions'
+                          : 'Optional Chinese translation for bilingual captions'
+                      }
+                      className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    />
                   </div>
                 </div>
 

@@ -55,8 +55,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 1,
           title: 'Moonlight on the Leaf',
           narrationText: 'In the soft light of the moon, a tiny pearl-white egg rested quietly upon a broad green leaf.',
-          captionEn: 'In the soft light of the moon, a tiny egg rested quietly upon a broad green leaf.',
-          captionZh: '在柔和的月光下，一颗小小的卵静静地躺在一片宽大的绿叶上。',
+          translationText: '在柔和的月光下，一颗小小的珍珠白卵静静地躺在一片宽大的绿叶上。',
           visualPrompt:
             'A broad hand-painted emerald and lime green tissue-paper leaf resting on a dark textured indigo and cobalt acrylic night-sky paper backdrop, a single tiny cream-white oval paper egg glowing softly at the center of the leaf, a smiling crescent moon cut from pale yellow painted tissue paper in the upper corner.',
           motionPrompt:
@@ -75,8 +74,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 2,
           title: 'Sunday Morning Sun',
           narrationText: 'One Sunday morning the warm golden sun rose high, and pop! Out of the egg wriggled a tiny, very hungry caterpillar.',
-          captionEn: 'One Sunday morning the warm sun rose, and pop! Out came a tiny, very hungry caterpillar.',
-          captionZh: '一个星期天的早晨，温暖的太阳升起来了，“啵”的一声，卵里钻出一条又小又饿的毛毛虫。',
+          translationText: '一个星期天的早晨，温暖的金色太阳高高升起，“啵”的一声，卵里钻出一条又小又饿的毛毛虫。',
           visualPrompt:
             'A radiant oversized sun crafted from layered cadmium-yellow, orange, and crimson brushed tissue-paper strips shining over a clean cream-white paper sky, while a tiny green-and-red segmented paper caterpillar lifts its red head curiously from a speckled green leaf below.',
           motionPrompt:
@@ -94,8 +92,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 3,
           title: 'Feast Through the Orchard',
           narrationText: 'Day after day he munched straight through a glossy red apple, sweet green pears, and juicy purple plums, leaving neat round holes behind.',
-          captionEn: 'He munched through a red apple, green pears, and purple plums, leaving neat round holes behind.',
-          captionZh: '一天又一天，他啃穿了红苹果、绿梨和紫李子，留下一个个整齐的小圆洞。',
+          translationText: '一天又一天，他啃穿了红苹果、甜绿梨和多汁的紫李子，留下一个个整齐的小圆洞。',
           visualPrompt:
             'A joyful horizontal lineup on clean archival cream-white paper featuring a hand-painted vermilion apple, two dappled chartreuse pears, and three rich violet plums—each cut from layered acrylic tissue paper with a neat circular hole punched through—as the green segmented caterpillar with its crimson head crawls cheerfully through the fruit.',
           motionPrompt:
@@ -113,8 +110,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 4,
           title: 'The Cozy Cocoon',
           narrationText: 'Now plump and full after nibbling one fresh green leaf, he spun a warm earthy cocoon around himself and slept peacefully.',
-          captionEn: 'Now plump and full, he built a cozy brown cocoon around himself and slept peacefully.',
-          captionZh: '吃饱喝足后，他在树枝上织了一个温暖的棕色茧，安静地睡着了。',
+          translationText: '啃完一片鲜嫩的绿叶后，他又胖又饱，为自己织了一个温暖的棕色茧，安静地睡着了。',
           visualPrompt:
             'A sturdy brown wood-grain painted tissue-paper twig stretching across clean archival cream-white paper, holding an oval cocoon crafted from layered burnt-umber, ochre, and raw-sienna combed tissue-paper strips surrounded by a few scalloped emerald leaves.',
           motionPrompt:
@@ -132,8 +128,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 5,
           title: 'Wings of Painted Paper',
           narrationText: 'Two weeks later he pushed his way out—and spread two magnificent wings of crimson, turquoise, marigold, and violet!',
-          captionEn: 'Two weeks later he pushed out and spread magnificent wings of painted color!',
-          captionZh: '两周以后，他钻了出来，展开一对绚丽斑斓的彩绘纸翼，变成了一只美丽的蝴蝶！',
+          translationText: '两周以后，他钻了出来，展开一对由绯红、青绿、金黄与紫罗兰绘成的绚丽彩翼！',
           visualPrompt:
             'A breathtaking, symmetrical giant butterfly filling a clean archival cream-white paper frame, its expansive wings assembled from dozens of vibrant overlapping acrylic tissue-paper cutouts in vermilion, turquoise, cadmium yellow, magenta, indigo, and emerald with visible brushstrokes and scalloped scissor-cut edges.',
           motionPrompt:
@@ -192,8 +187,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 1,
           title: 'The Scarlet Cloak & Basket',
           narrationText: 'With a bright scarlet cloak on her shoulders and a basket of honey bread in hand, Little Red Riding Hood stepped onto the woodland path.',
-          captionEn: 'With her scarlet cloak and a basket of honey bread, Little Red Riding Hood set off along the woodland path.',
-          captionZh: '披着鲜红的斗篷，提着装满蜂蜜面包的竹篮，小红帽踏上了林间小路。',
+          translationText: '披着鲜红的斗篷，提着装满蜂蜜面包的竹篮，小红帽踏上了林间小路。',
           visualPrompt:
             'Little Red Riding Hood in a layered crimson painted tissue-paper hooded cloak carrying a golden-ochre paper basket along a winding earth-toned paper path framed by tall textured evergreen pine trees and tiny cut-paper wildflowers on clean archival cream-white paper.',
           motionPrompt:
@@ -212,8 +206,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 2,
           title: 'Meeting Beneath the Pines',
           narrationText: 'From behind a tall spruce stepped a curious grey wolf, bowing low as he asked where the sweet-smelling basket was bound.',
-          captionEn: 'From behind a tall spruce stepped a curious grey wolf asking where her basket was bound.',
-          captionZh: '一只好奇的灰狼从高大的云杉树后走出来，礼貌地问她这只香气扑鼻的篮子要送到哪里去。',
+          translationText: '一只好奇的灰狼从高大的云杉树后走出来，深深鞠躬，问她这只香气扑鼻的篮子要送到哪里去。',
           visualPrompt:
             'In a sunlit clearing of layered dark-teal and moss-green painted tissue-paper pines on clean cream paper, Red Riding Hood in her scarlet cloak stands opposite a stylized folkloric slate-grey tissue-paper wolf with expressive amber oval eyes and spiky brushstroke fur cutouts.',
           motionPrompt:
@@ -231,8 +224,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 3,
           title: 'The Cottage in the Clearing',
           narrationText: 'At the edge of the mossy glen stood Grandmother’s timber cottage, with golden windowpanes and smoke curling into the morning sky.',
-          captionEn: 'At the edge of the glen stood Grandmother’s cozy cottage with curling chimney smoke.',
-          captionZh: '在长满青苔的林间空地尽头，坐落着外婆温暖的小木屋，烟囱里升起袅袅炊烟。',
+          translationText: '在长满青苔的林间空地尽头，坐落着外婆的木屋，金色窗棂闪亮，炊烟袅袅升向晨空。',
           visualPrompt:
             'A charming storybook cottage assembled from warm sienna wood-grain tissue paper, a scalloped terracotta shingle roof, bright yellow cut-paper windows, and curling grey-white translucent tissue chimney smoke, nestled among cut-paper wildflowers on clean archival cream paper.',
           motionPrompt:
@@ -250,8 +242,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 4,
           title: 'What Big Ears You Have',
           narrationText: 'Inside the quilt-lined room, Red Riding Hood tilted her head at the tall pointed ears poking out from Grandmother’s lace bonnet.',
-          captionEn: 'Inside the room, Red Riding Hood noticed tall pointed ears poking out from Grandmother’s bonnet.',
-          captionZh: '走进铺着拼布被子的房间，小红帽惊讶地发现外婆的睡帽下露出一对尖尖的大耳朵。',
+          translationText: '走进铺着拼布被子的房间，小红帽歪着头，打量着外婆蕾丝睡帽下露出的尖尖大耳朵。',
           visualPrompt:
             'A playful flat 2D tissue-paper collage interior showing a patchwork quilt bed made of colorful painted paper squares, the slate-grey wolf hilariously wearing a ruffled white cut-paper bonnet and round spectacles, while Red Riding Hood leans forward curiously in her bright scarlet cloak.',
           motionPrompt:
@@ -269,8 +260,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 5,
           title: 'Tea & Cakes Together',
           narrationText: 'With the mischievous wolf sent scurrying back to the woods by a friendly woodcutter, Grandmother and Red Riding Hood laughed over warm tea and honey bread.',
-          captionEn: 'With the wolf sent scurrying away, Grandmother and Red Riding Hood shared warm tea and honey bread.',
-          captionZh: '在善良伐木工的帮助下赶跑大灰狼后，外婆和小红帽一起开心地享用热茶和蜂蜜面包。',
+          translationText: '善良的伐木工把调皮的灰狼赶回森林后，外婆和小红帽欢笑着一起享用热茶和蜂蜜面包。',
           visualPrompt:
             'A joyful celebratory 2D tissue-paper collage on clean cream paper: Grandmother in a soft lavender shawl, Red Riding Hood in her scarlet cloak, and a smiling woodcutter gathered around a painted ochre table topped with a bright turquoise teapot, steaming cups, and golden honey bread slices.',
           motionPrompt:
@@ -314,7 +304,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           { name: 'West Mountain Sienna', hex: '#B85D2A', usage: 'Distant Fajiu/West Mountain ridges, twigs, and pebbles' },
         ],
         styleNotes:
-          'Blend Eric Carle’s unmistakable acrylic-painted tissue-paper collage craft with classical Chinese mountain-and-sea minimalism: dark mottled crow-feather paper layers with ornate gold-and-cream head patterns, crisp ivory-white beak, vivid red talons, sweeping blue comb-textured paper waves, and open archival cream-white sky space.',
+          'Blend Eric Carle’s unmistakable acrylic-painted tissue-paper collage craft with classical Chinese mountain-and-sea minimalism: sweeping blue comb-textured paper waves, warm sienna mountain silhouettes, layered sponge-mottled textures, and open archival cream-white sky space.',
       },
       referenceSheetStatus: 'idle',
       musicPrompt:
@@ -329,8 +319,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 1,
           title: '东海上的小船 · Boat on the Eastern Sea',
           narrationText: '很久很久以前，炎帝的小女儿女娃非常喜爱波光粼粼的大海，乘着一叶小舟驶向宽广的东海。',
-          captionEn: 'Long ago, Emperor Yan’s young daughter Nüwa loved the sparkling ocean and sailed a small boat onto the vast Eastern Sea.',
-          captionZh: '很久很久以前，炎帝的小女儿女娃喜爱波光粼粼的大海，乘着小舟驶向宽广的东海。',
+          translationText: 'Long ago, Emperor Yan’s young daughter Nüwa loved the sparkling ocean and sailed a small boat onto the vast Eastern Sea.',
           visualPrompt:
             'A poetic 2D hand-painted tissue-paper collage on clean cream-white paper sky: young Nüwa in a flowing vermilion and golden-ochre cut-paper robe sailing a crescent painted-wood paper boat over calm layered cerulean and turquoise brushstroke ocean waves.',
           motionPrompt:
@@ -348,8 +337,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 2,
           title: '狂风与巨浪 · The Rising Storm',
           narrationText: '忽然间乌云密布，狂风卷起层层深蓝色的巨浪，将小小的木船吞没在汹涌的波涛之中。',
-          captionEn: 'Suddenly dark clouds gathered, and towering indigo waves rose to swallow the little boat.',
-          captionZh: '忽然乌云密布，狂风卷起层层深蓝色的巨浪，吞没了小小的木船。',
+          translationText: 'Suddenly dark clouds gathered, and fierce winds raised towering indigo waves that swallowed the little wooden boat.',
           visualPrompt:
             'Dramatic yet picture-book friendly Eric Carle tissue-paper collage: curling multi-layered waves of deep indigo, Prussian blue, and white-foamed acrylic tissue paper rising steeply against swirled charcoal-blue storm cloud cutouts, with a tiny tilted wooden paper boat cresting the wave.',
           motionPrompt:
@@ -367,8 +355,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 3,
           title: '化作精卫鸟 · Reborn as Jingwei',
           narrationText: '女娃并没有屈服，她化作一只形似乌鸦的勇敢精卫鸟——头有花纹、白喙赤足，展翅飞向辽阔的天空。',
-          captionEn: 'Unbroken in spirit, she was reborn as the crow-like Jingwei bird—patterned crown, pure white beak, and crimson-red feet.',
-          captionZh: '女娃化作形似乌鸦的勇敢精卫鸟——头有花纹、白喙赤足，展翅飞向辽阔天空。',
+          translationText: 'Unbroken in spirit, she was reborn as the crow-like Jingwei bird—patterned crown, pure white beak, and crimson-red feet—soaring into the wide sky.',
           visualPrompt:
             'Close-up hero portrait in hand-painted acrylic tissue-paper collage on clean cream archival paper: the crow-shaped mythical Jingwei bird spreading wide layered ink-black, charcoal, and midnight-indigo painted paper wings, with ornate cream-and-ochre geometric patterned head feathers, a crisp pure ivory-white pointed beak, and vivid cinnabar-red feet rising above gentle blue waves.',
           motionPrompt:
@@ -386,8 +373,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 4,
           title: '西山衔木石 · Twigs from West Mountain',
           narrationText: '她飞往遥远的西山，小心翼翼地用洁白的尖喙衔起细树枝和花纹小石子，准备飞回东海。',
-          captionEn: 'She flew to distant West Mountain, gathering twigs and speckled pebbles in her pure white beak.',
-          captionZh: '她飞往遥远的西山，用洁白的尖喙衔起细树枝与花纹小石子，准备飞回东海。',
+          translationText: 'She flew to distant West Mountain, carefully gathering slender twigs and speckled pebbles in her pure white beak to carry back to the sea.',
           visualPrompt:
             'Layered burnt-sienna, terracotta, and olive-green painted tissue-paper mountain peaks on clean archival cream paper, where the crow-shaped Jingwei bird (dark ink-black and indigo layered tissue wings, ornate cream-and-gold patterned head, crisp ivory-white pointed beak, and bright cinnabar-red feet) perches beside a stylized pine branch, delicately picking up a cut-paper brown twig and speckled pebble in its white beak.',
           motionPrompt:
@@ -405,8 +391,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 5,
           title: '矢志填东海 · Never Giving Up',
           narrationText: '日复一日，年复一年，白喙赤足的精卫鸟迎着海风振翅高飞，将木枝与石子投入蔚蓝的东海，永不放弃。',
-          captionEn: 'Day after day, Jingwei soared bravely over the rolling sea, dropping twigs and pebbles with unwavering resolve.',
-          captionZh: '日复一日，白喙赤足的精卫鸟迎着海风振翅高飞，将木枝与石子投入蔚蓝东海，永不言弃。',
+          translationText: 'Day after day, year after year, the white-beaked, red-footed Jingwei braved the sea winds, dropping twigs and pebbles into the blue Eastern Sea without ever giving up.',
           visualPrompt:
             'A courageous crow-shaped Jingwei bird with layered ink-black, charcoal, and midnight-blue painted tissue-paper wings, ornate cream-and-gold patterned head feathers, a crisp ivory-white pointed beak, and vivid cinnabar-red talons soaring steadily above rolling cobalt and indigo painted tissue-paper ocean waves while carrying a brown twig and speckled pebble, distant burnt-sienna West Mountain on the horizon against crisp archival cream sky.',
           motionPrompt:
@@ -466,8 +451,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 1,
           title: '誓留光明 · Vow to Keep the Light',
           narrationText: '远古的群山之间住着善良的巨人夸父，他望着西沉的红日，立志追上太阳，把温暖与光明留在大地上。',
-          captionEn: 'Among ancient peaks lived the kind giant Kuafu, who vowed to catch the setting sun and keep its warmth for all.',
-          captionZh: '远古群山间住着善良的巨人夸父，他立志追上太阳，把温暖与光明永远留在大地上。',
+          translationText: 'Among ancient peaks lived the kind giant Kuafu, who gazed at the setting red sun and vowed to catch it and keep its warmth on earth.',
           visualPrompt:
             'A noble folkloric giant crafted from terracotta, indigo, and ochre painted tissue paper standing atop layered olive-green mountain peaks holding a textured wooden staff, gazing determinedly toward a glowing orange-and-gold cut-paper sun on the horizon against crisp archival cream paper.',
           motionPrompt:
@@ -485,8 +469,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 2,
           title: '跨山逐日 · Striding Across the Peaks',
           narrationText: '夸父手握木杖，迈开大步飞跃一座又一座高山，迎着万丈光芒向着火红的太阳奋力奔跑！',
-          captionEn: 'Staff in hand, Kuafu leaped across towering mountain ridges, racing headlong toward the blazing sun.',
-          captionZh: '夸父手握木杖，大步飞跃重重高山，迎着万丈金光向着火红的太阳奋力奔跑！',
+          translationText: 'Staff in hand, Kuafu leaped across towering mountain peaks, racing headlong into the golden rays toward the blazing sun!',
           visualPrompt:
             'Heroic giant Kuafu in terracotta and indigo painted tissue-paper cutouts striding energetically across stylized jagged olive-green and umber cut-paper mountain peaks holding a textured wooden staff, chasing a magnificent oversized sun built from radiating vermilion, tangerine, and yellow painted tissue-paper strips on clean archival cream paper.',
           motionPrompt:
@@ -505,8 +488,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 3,
           title: '饮尽江河 · Drinking the Great Rivers',
           narrationText: '漫长的奔跑让夸父口渴难耐，他俯下身去，大口喝干了奔腾的黄河与渭河之水。',
-          captionEn: 'Parched by the blazing chase, Kuafu knelt and drank the rushing waters of the Yellow and Wei Rivers dry.',
-          captionZh: '炽热的追逐让夸父口渴难耐，他俯下身去，大口喝干了奔腾的黄河与渭河。',
+          translationText: 'Parched by the long chase, Kuafu knelt down and drank the rushing waters of the Yellow and Wei Rivers dry.',
           visualPrompt:
             'A wide 2D acrylic tissue-paper collage showing giant Kuafu kneeling beside sweeping, swirling ribbons of cerulean, cobalt, and ochre combed tissue-paper rivers winding between terraced brown-and-green cut-paper hills under a bright marigold sun on clean cream paper.',
           motionPrompt:
@@ -524,8 +506,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 4,
           title: '木杖落地 · The Staff Comes to Rest',
           narrationText: '在夕阳温柔的余晖里，精疲力竭的夸父缓缓躺下，他手中的木杖轻轻落在了温热的泥土上。',
-          captionEn: 'Beneath a gentle amber sunset, the exhausted giant lay down to rest as his wooden staff touched the warm earth.',
-          captionZh: '在夕阳温柔的余晖里，精疲力竭的夸父缓缓躺下，手中的木杖轻轻落在温热的泥土上。',
+          translationText: 'In the gentle glow of sunset, the exhausted giant lay down to rest as his wooden staff touched the warm earth.',
           visualPrompt:
             'Poetic quiet 2D tissue-paper collage: soft layered bands of amber, rose-coral, and dusk-violet translucent tissue paper glowing behind gentle rolling hills, where Kuafu’s textured painted wooden staff rests diagonally on the earth with tiny glowing emerald leaf buds beginning to sprout along its bark.',
           motionPrompt:
@@ -543,8 +524,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           index: 5,
           title: '十里桃林 · The Blooming Peach Grove',
           narrationText: '奇迹发生了！木杖化作一片绚丽繁茂的桃林，粉红花瓣随风起舞，甜美桃果为世世代代的旅人送去清凉与希望。',
-          captionEn: 'His staff blossomed into a lush peach grove—pink petals dancing in the breeze, offering shade and sweet fruit to travelers forever.',
-          captionZh: '木杖化作一片繁茂的桃林，粉红花瓣随风起舞，硕果累累，为世世代代的旅人带来清凉与希望。',
+          translationText: 'A miracle bloomed! His staff transformed into a lush peach grove—pink petals dancing in the wind, offering shade and sweet fruit to travelers forever.',
           visualPrompt:
             'A radiant celebratory Eric Carle tissue-paper collage filling clean archival cream paper: a lush grove of stylized blossoming peach trees crafted from textured brown paper trunks, vibrant emerald and lime layered leaves, soft coral-pink tissue-paper blossoms, and plump rosy-gold painted peaches with floating pink petals drifting through golden sunbeams.',
           motionPrompt:

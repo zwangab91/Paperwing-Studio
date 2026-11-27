@@ -33,7 +33,9 @@ export function StageKeyframes({
 
   const generateSingleKeyframe = async (scene: StoryScene, signal?: AbortSignal) => {
     const activeReferenceMode: ReferenceMode =
-      scene.referenceMode === 'style-only' ? 'style-only' : 'full';
+      scene.referenceMode === 'style-only' || scene.referenceMode === 'full'
+        ? scene.referenceMode
+        : 'auto';
     updateScene(scene.id, { keyframeStatus: 'generating', keyframeError: undefined });
     try {
       const result = await requestSceneKeyframe(
@@ -44,7 +46,8 @@ export function StageKeyframes({
           backgroundTone: scene.backgroundTone,
           styleProfile: project.styleProfile,
           imageQuality: project.imageQuality,
-          referenceSheetImage: activeReferenceMode === 'full' ? effectiveReference : undefined,
+          referenceSheetImage:
+            activeReferenceMode === 'style-only' ? undefined : effectiveReference,
           referenceMode: activeReferenceMode,
         },
         signal
@@ -52,6 +55,7 @@ export function StageKeyframes({
 
       updateScene(scene.id, {
         keyframeImage: result.imageDataUrl,
+        lastResolvedReferenceMode: result.resolvedReferenceMode,
         keyframeStatus: 'ready',
         keyframeError: undefined,
       });
@@ -141,7 +145,7 @@ export function StageKeyframes({
             </p>
             <p className="text-xs text-[#57534E]">
               {project.referenceSheetImage ? (
-                'Used for scenes in Style & Characters mode; switch any pre-transformation beat to Paper Texture Only below.'
+                'Auto mode checks each scene prompt against this sheet before drawing so unmentioned characters never leak into pre-transformation or scenic beats.'
               ) : (
                 <>
                   Optional:{' '}
@@ -314,12 +318,15 @@ export function StageKeyframes({
                       <div className="inline-flex rounded-lg bg-[#F2F0EB] p-0.5">
                         {(
                           [
+                            { id: 'auto', label: 'Auto' },
                             { id: 'full', label: 'Style & Characters' },
                             { id: 'style-only', label: 'Paper Texture Only' },
                           ] as Array<{ id: ReferenceMode; label: string }>
                         ).map((opt) => {
                           const currentMode: ReferenceMode =
-                            scene.referenceMode === 'style-only' ? 'style-only' : 'full';
+                            scene.referenceMode === 'style-only' || scene.referenceMode === 'full'
+                              ? scene.referenceMode
+                              : 'auto';
                           return (
                             <button
                               key={opt.id}
@@ -340,8 +347,14 @@ export function StageKeyframes({
                     </div>
                     <p className="text-[11px] text-[#57534E]">
                       {scene.referenceMode === 'style-only'
-                        ? 'Omits the character reference sheet and bible—keeps painted tissue texture and color swatches only.'
-                        : 'Uses the character reference sheet as a design lookup for characters mentioned in this scene.'}
+                        ? 'Omits the character reference sheet and bible—keeps painted tissue texture and hex palette only.'
+                        : scene.referenceMode === 'full'
+                          ? 'Forces the character reference sheet and bible as a visual design lookup for this scene.'
+                          : scene.lastResolvedReferenceMode === 'style-only'
+                            ? 'Auto used Paper Texture Only (reference-sheet character not in this scene).'
+                            : scene.lastResolvedReferenceMode === 'full'
+                              ? 'Auto used Style & Characters (matched reference-sheet character in prompt).'
+                              : 'Automatically inspects this prompt against the reference sheet before drawing.'}
                     </p>
                   </div>
 

@@ -16,17 +16,20 @@ export function getSceneCaptionLines(
   language: StoryLanguage
 ): string[] {
   if (captionMode === 'off') return [];
-  if (captionMode === 'en') return [scene.captionEn || scene.narrationText].filter(Boolean);
-  if (captionMode === 'zh') return [scene.captionZh || scene.narrationText].filter(Boolean);
-  if (captionMode === 'native') {
-    return [language === 'zh' ? scene.captionZh || scene.narrationText : scene.captionEn || scene.narrationText].filter(
-      Boolean
-    );
-  }
-  // bilingual: primary native line first, paired translation second
-  const primary = language === 'zh' ? scene.captionZh || scene.narrationText : scene.captionEn || scene.narrationText;
-  const secondary = language === 'zh' ? scene.captionEn : scene.captionZh;
-  return [primary, secondary].filter((line, idx, arr) => Boolean(line) && arr.indexOf(line) === idx);
+
+  const nativeLine = scene.narrationText || '';
+  const translatedLine = scene.translationText || '';
+  const enLine = language === 'en' ? nativeLine : translatedLine;
+  const zhLine = language === 'zh' ? nativeLine : translatedLine;
+
+  if (captionMode === 'en') return [enLine || nativeLine].filter(Boolean);
+  if (captionMode === 'zh') return [zhLine || nativeLine].filter(Boolean);
+  if (captionMode === 'native') return [nativeLine].filter(Boolean);
+
+  // bilingual: single source voiceover/native line first, paired translation second
+  return [nativeLine, translatedLine].filter(
+    (line, idx, arr) => Boolean(line) && arr.indexOf(line) === idx
+  );
 }
 
 function wrapCanvasText(

@@ -34,9 +34,9 @@ export function PipelineRail({
     {
       id: 'story',
       num: '01',
-      label: 'Story & Beats',
-      metric: `${totalScenes} beats`,
-      complete: totalScenes > 0,
+      label: 'Story & Voice',
+      metric: voicesReady > 0 ? `${voicesReady}/${totalScenes}v` : `${totalScenes} beats`,
+      complete: totalScenes > 0 && voicesReady === totalScenes,
     },
     {
       id: 'style',
@@ -55,14 +55,14 @@ export function PipelineRail({
     {
       id: 'motion',
       num: '04',
-      label: 'Video & Audio',
-      metric: `${videosReady}v · ${voicesReady}a`,
-      complete: totalScenes > 0 && voicesReady === totalScenes,
+      label: 'AI Animation',
+      metric: `${videosReady}/${totalScenes} clips`,
+      complete: totalScenes > 0 && videosReady === totalScenes,
     },
     {
       id: 'screening',
       num: '05',
-      label: 'Screening Room',
+      label: 'Screening & Mix',
       metric: keyframesReady > 0 ? 'Playable' : 'Draft',
       complete: keyframesReady === totalScenes && voicesReady === totalScenes,
     },

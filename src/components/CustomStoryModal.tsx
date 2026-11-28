@@ -10,7 +10,6 @@ interface CustomStoryModalProps {
     nativeTitle: string;
     language: StoryLanguage;
     sourceText: string;
-    targetSceneCount: number;
   }) => void;
 }
 
@@ -18,7 +17,6 @@ export function CustomStoryModal({ isOpen, onClose, onCreate }: CustomStoryModal
   const [title, setTitle] = useState('');
   const [nativeTitle, setNativeTitle] = useState('');
   const [language, setLanguage] = useState<StoryLanguage>('en');
-  const [targetSceneCount, setTargetSceneCount] = useState(5);
   const [sourceText, setSourceText] = useState('');
   const [error, setError] = useState('');
 
@@ -39,7 +37,6 @@ export function CustomStoryModal({ isOpen, onClose, onCreate }: CustomStoryModal
       nativeTitle: nativeTitle.trim() || title.trim(),
       language,
       sourceText: sourceText.trim(),
-      targetSceneCount,
     });
     setTitle('');
     setNativeTitle('');
@@ -101,47 +98,27 @@ export function CustomStoryModal({ isOpen, onClose, onCreate }: CustomStoryModal
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-[#57534E]">Narration Language</span>
-              <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#F2F0EB] p-1">
-                <button
-                  type="button"
-                  onClick={() => setLanguage('en')}
-                  className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                    language === 'en' ? 'bg-white text-[#18181B] shadow-xs' : 'text-[#57534E]'
-                  }`}
-                >
-                  English
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLanguage('zh')}
-                  className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                    language === 'zh' ? 'bg-white text-[#18181B] shadow-xs' : 'text-[#57534E]'
-                  }`}
-                >
-                  中文 (Mandarin)
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-[#57534E]">Target Scene Beats</span>
-              <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#F2F0EB] p-1">
-                {[4, 5, 6].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => setTargetSceneCount(n)}
-                    className={`rounded-md py-1.5 font-mono text-xs font-medium tabular-nums transition-colors cursor-pointer ${
-                      targetSceneCount === n ? 'bg-white text-[#18181B] shadow-xs' : 'text-[#57534E]'
-                    }`}
-                  >
-                    {n} beats
-                  </button>
-                ))}
-              </div>
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-[#57534E]">Narration Language</span>
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#F2F0EB] p-1">
+              <button
+                type="button"
+                onClick={() => setLanguage('en')}
+                className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                  language === 'en' ? 'bg-white text-[#18181B] shadow-xs' : 'text-[#57534E]'
+                }`}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                onClick={() => setLanguage('zh')}
+                className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                  language === 'zh' ? 'bg-white text-[#18181B] shadow-xs' : 'text-[#57534E]'
+                }`}
+              >
+                中文 (Mandarin)
+              </button>
             </div>
           </div>
 

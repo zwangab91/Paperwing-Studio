@@ -4,7 +4,9 @@ import type {
   PaletteSwatch,
   ReferenceMode,
   StoryLanguage,
+  StoryScene,
   StyleProfile,
+  VideoDurationMode,
   VoiceName,
 } from '../types/studio';
 
@@ -49,18 +51,57 @@ export function requestStoryboard(params: {
   nativeTitle: string;
   language: StoryLanguage;
   sourceText: string;
-  targetSceneCount: number;
   useSearchGrounding?: boolean;
 }) {
   return postJson<StoryboardApiResponse>('/api/pipeline/storyboard', params);
 }
 
-export function requestStyleSheet(params: {
-  title: string;
-  styleProfile: StyleProfile;
-  imageQuality: ImageQualityTier;
-}) {
-  return postJson<{ imageDataUrl: string; modelUsed: string }>('/api/pipeline/style-sheet', params);
+export interface SplitBeatApiResponse {
+  beats: Array<{
+    title: string;
+    narrationText: string;
+    translationText: string;
+    visualPrompt: string;
+    motionPrompt: string;
+    backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+    referenceMode?: ReferenceMode;
+    durationSec: number;
+  }>;
+}
+
+export function requestSplitBeat(
+  params: {
+    storyTitle: string;
+    language: StoryLanguage;
+    characterBible: string;
+    targetParts?: number;
+    scene: {
+      title: string;
+      narrationText: string;
+      translationText: string;
+      visualPrompt: string;
+      motionPrompt: string;
+      backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+    };
+  },
+  signal?: AbortSignal
+) {
+  return postJson<SplitBeatApiResponse>('/api/pipeline/split-beat', params, signal);
+}
+
+export function requestStyleSheet(
+  params: {
+    title: string;
+    styleProfile: StyleProfile;
+    imageQuality: ImageQualityTier;
+  },
+  signal?: AbortSignal
+) {
+  return postJson<{ imageDataUrl: string; modelUsed: string }>(
+    '/api/pipeline/style-sheet',
+    params,
+    signal
+  );
 }
 
 export function requestSceneKeyframe(
@@ -72,6 +113,7 @@ export function requestSceneKeyframe(
     styleProfile: StyleProfile;
     imageQuality: ImageQualityTier;
     referenceSheetImage?: string;
+    previousKeyframeImage?: string;
     referenceMode?: ReferenceMode;
   },
   signal?: AbortSignal
@@ -87,16 +129,21 @@ export function requestSceneVideo(
   params: {
     keyframeImage: string;
     motionPrompt: string;
+    visualPrompt?: string;
+    narrationText?: string;
+    translationText?: string;
+    language?: StoryLanguage;
     styleProfile: StyleProfile;
-    duration: '5s' | '8s';
+    durationSec: number;
   },
   signal?: AbortSignal
 ) {
-  return postJson<{ videoDataUrl: string; mimeType: string; interactionId?: string }>(
-    '/api/pipeline/animate',
-    params,
-    signal
-  );
+  return postJson<{
+    videoDataUrl: string;
+    mimeType: string;
+    interactionId?: string;
+    durationSec: number;
+  }>('/api/pipeline/animate', params, signal);
 }
 
 export function requestSceneNarration(
@@ -114,15 +161,84 @@ export function requestAcousticMusic(params: { musicPrompt: string }) {
   return postJson<{ audioDataUrl: string; notes: string }>('/api/pipeline/music', params);
 }
 
-export function measureAudioDuration(dataUrl: string): Promise<number> {
+export function estimateSpeechSeconds(text: string, language: StoryLanguage): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 5;
+  if (language === 'zh') {
+    const cjkChars = trimmed.replace(/\s+/g, '').length;
+    return Math.max(3, Math.ceil(cjkChars / 3.1 + 0.6));
+  }
+  const words = trimmed.split(/\s+/).filter(Boolean).length;
+  return Math.max(3, Math.ceil(words / 2.15 + 0.6));
+}
+
+export function computeTargetVideoDurationSec(
+  scene: Pick<StoryScene, 'durationSec' | 'narrationDurationSec' | 'narrationText'>,
+  mode: VideoDurationMode,
+  language: StoryLanguage
+): number {
+  if (mode && mode !== 'auto') {
+    const parsed = parseInt(mode.replace(/[^0-9]/g, ''), 10);
+    if (Number.isFinite(parsed)) {
+      return Math.max(3, Math.min(15, parsed));
+    }
+  }
+  if (scene.narrationDurationSec && scene.narrationDurationSec > 0) {
+    // Strictly single-shot 3s–15s Omni Flash clip with 0.25s pre-roll + 0.55s dissolve tail
+    return Math.max(3, Math.min(15, Math.ceil(scene.narrationDurationSec + 0.8)));
+  }
+  const estimated = estimateSpeechSeconds(scene.narrationText, language);
+  return Math.max(3, Math.min(15, Math.max(scene.durationSec || 6, estimated)));
+}
+
+export async function measureAudioDuration(dataUrl: string): Promise<number> {
+  // Trim trailing WAV silence so quiet padding doesn't artificially inflate clip duration
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      const res = await fetch(dataUrl);
+      const buf = await res.arrayBuffer();
+      const ctx = new AudioCtx();
+      try {
+        const decoded = await ctx.decodeAudioData(buf.slice(0));
+        const channel = decoded.getChannelData(0);
+        const sampleRate = decoded.sampleRate || 24000;
+        const threshold = 0.008; // ~ -42 dB silence floor
+        let lastAudibleIdx = channel.length - 1;
+        while (lastAudibleIdx > 0 && Math.abs(channel[lastAudibleIdx]) < threshold) {
+          lastAudibleIdx--;
+        }
+        const trimmedSec = Math.min(decoded.duration, lastAudibleIdx / sampleRate + 0.25);
+        return Math.max(2.5, Math.ceil(trimmedSec * 10) / 10);
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+    }
+  } catch {
+    // Fallback to HTMLAudioElement metadata below
+  }
+
   return new Promise((resolve) => {
     const audio = new Audio();
     audio.preload = 'metadata';
     audio.onloadedmetadata = () => {
       const dur = Number.isFinite(audio.duration) ? audio.duration : 6;
-      resolve(Math.max(3, Math.ceil(dur * 10) / 10));
+      resolve(Math.max(2.5, Math.ceil(dur * 10) / 10));
     };
     audio.onerror = () => resolve(6);
     audio.src = dataUrl;
+  });
+}
+
+export function measureVideoDuration(dataUrl: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration) : null;
+      resolve(dur);
+    };
+    video.onerror = () => resolve(null);
+    video.src = dataUrl;
   });
 }

@@ -158,11 +158,8 @@ export async function generateStoryboard(params: {
   nativeTitle: string;
   language: StoryLanguage;
   sourceText: string;
-  targetSceneCount: number;
   useSearchGrounding?: boolean;
 }) {
-  const count = Math.max(4, Math.min(6, Number(params.targetSceneCount) || 5));
-
   let verifiedFacts = '';
   const groundingSources: GroundingSource[] = [];
 
@@ -198,11 +195,14 @@ Summarize exact canonical facts (including original classical quotes if it is a 
   }
 
   const systemInstruction = `You are a master children's picture-book director adapting stories into animated 2D paper-collage films in the exact artistic spirit of Eric Carle's "The Very Hungry Caterpillar" (Illuminated Films adaptation).
-Break the provided story into exactly ${count} poetic, visually distinct scenes.
+Break the provided story into as many poetic, visually distinct beats as needed so that EVERY single beat fits comfortably inside one continuous 6–11 second animated shot (strictly under the 15s single-shot limit).
+- CRITICAL SHOT-PACING RULE: Each beat becomes one animated shot. Keep each scene's narrationText crisp and lyrical so it reads aloud in 6–11 seconds (roughly 12–24 English words or 18–36 Chinese characters per beat — NEVER long multi-sentence paragraphs). Place scene cuts right at major story reveals, transformations, or location shifts so visual cuts sync naturally with the narration. Always give the final beat a warm, resonant picture-book closing cadence rather than ending abruptly mid-action.
+- CRITICAL CHARACTER IDENTITY LOCK: In characterBible, explicitly specify IMMUTABLE visual anchors for every recurring character: exact apparent age & build, exact facial hair (explicitly state "clean-shaven" OR exact beard/mustache style — NEVER leave facial hair ambiguous), exact hairstyle & hair color, exact clothing/tunic colors & cut, and exact recurring accessories/companion creatures (exact count, colors, and placement). Across every scene's visualPrompt, NEVER age the character, NEVER add/remove beards, mustaches, or stubble, and NEVER drop or invent companion creatures—show exhaustion, thirst, or emotion strictly through posture, expression, and environment.
+- CRITICAL BACKDROP & LIGHTING CONTINUITY: Consecutive beats happening in the same sequence or time of day MUST share the same backgroundTone and cohesive sky/palette lighting. Never abruptly cut from a saturated painted sunset backdrop to a stark blank white studio backdrop on consecutive beats unless the story genuinely shifts time or setting.
+- CRITICAL EXPRESSIVE MOTION CHOREOGRAPHY: Write each scene's motionPrompt in vivid, concrete ENGLISH describing a real Start -> Middle -> End articulated 2D physical action (limbs striding/bending/lifting, hands scooping water, wings flapping powerfully, heads turning, cloth/hair streaming, waves surging, clouds drifting, petals swirling) matching what narrationText describes. NEVER write vague passive descriptions like "gentle cutout motion" or "camera slowly pans".
 - Keep narrationText warm, rhythmic, and read-aloud friendly in the story's native language (${params.language === 'zh' ? 'Simplified Mandarin Chinese' : 'English'})—this single script is used for both voiceover narration and native on-screen captions.
 - Provide translationText as the natural ${params.language === 'zh' ? 'English' : 'Simplified Chinese'} translation of narrationText for bilingual subtitles.
-- Write visualPrompt and motionPrompt in vivid, concrete ENGLISH describing cut-paper shapes, hand-painted acrylic tissue-paper textures, scissor-cut edges, and gentle 2D cutout stop-motion movement.
-- Keep characters visually consistent across all scenes in characterBible.
+- Write visualPrompt in vivid, concrete ENGLISH describing cut-paper shapes, hand-painted acrylic tissue-paper textures, scissor-cut edges, and composition.
 - Keep styleNotes focused ONLY on paper textures, backdrops, lighting, and landscape motifs (do not repeat character anatomy in styleNotes).
 - If a Verified Canonical Fact Sheet is provided below, strictly honor its exact physical descriptions (species, silhouette, beak/feet/clothing colors, key props) across narrationText, translationText, characterBible, palette, and every visualPrompt—correcting any contradictions in the draft.
 - IMPORTANT for referenceMode: The Stage 2 Character Reference Sheet illustrates the story's primary iconic/transformed protagonist (for example, the Jingwei bird or the caterpillar). Set referenceMode to "style-only" for ANY scene where that primary reference-sheet protagonist does NOT explicitly appear in visualPrompt—including pre-transformation scenes (e.g., young Nüwa before transforming into the Jingwei bird, the egg before hatching), post-transformation scenes, or scenic/storm beats. Only set referenceMode to "full" when that main reference-sheet protagonist explicitly appears in visualPrompt.
@@ -211,7 +211,6 @@ Break the provided story into exactly ${count} poetic, visually distinct scenes.
   const promptBeforeGrounding = [
     `Story Title: ${params.title} (${params.nativeTitle})`,
     `Native Language: ${params.language === 'zh' ? 'Chinese (Mandarin)' : 'English'}`,
-    `Target Scene Count: ${count}`,
     '',
     'Source Story:',
     params.sourceText,
@@ -313,8 +312,54 @@ Break the provided story into exactly ${count} poetic, visually distinct scenes.
     throw new Error('Story director returned an empty response.');
   }
   const parsed = JSON.parse(rawText);
+
+  // Automatically enforce the 15s single-shot ceiling right in Stage 1 so beats never need manual splitting later
+  const rawScenes: Array<{
+    title: string;
+    narrationText: string;
+    translationText: string;
+    visualPrompt: string;
+    motionPrompt: string;
+    backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+    referenceMode?: ReferenceMode;
+    durationSec: number;
+  }> = Array.isArray(parsed.scenes) ? parsed.scenes : [];
+
+  const normalizedScenes: typeof rawScenes = [];
+  for (const scene of rawScenes) {
+    const estSec = estimateSpeechSecondsServer(scene.narrationText || '', params.language);
+    if (estSec > 14) {
+      try {
+        const parts = Math.max(2, Math.min(5, Math.ceil(estSec / 10)));
+        const split = await splitStoryBeat({
+          storyTitle: params.title,
+          language: params.language,
+          characterBible: parsed.characterBible || '',
+          targetParts: parts,
+          scene: {
+            title: scene.title,
+            narrationText: scene.narrationText,
+            translationText: scene.translationText || '',
+            visualPrompt: scene.visualPrompt,
+            motionPrompt: scene.motionPrompt,
+            backgroundTone:
+              scene.backgroundTone === 'moonlit-indigo' || scene.backgroundTone === 'warm-dusk'
+                ? scene.backgroundTone
+                : 'daylight-paper',
+          },
+        });
+        normalizedScenes.push(...split.beats);
+        continue;
+      } catch {
+        // Fall through to keep original scene if splitting fails
+      }
+    }
+    normalizedScenes.push(scene);
+  }
+
   return {
     ...parsed,
+    scenes: normalizedScenes,
     groundingNotes: verifiedFacts,
     groundingSources,
     promptBeforeGrounding,
@@ -331,9 +376,10 @@ export async function generateStyleSheet(params: {
     params.imageQuality === 'high' ? 'gemini-nano-banana-2.1' : 'gemini-3.1-flash-lite-image';
 
   const styleBlock = compileCarleStyleBlock(params.styleProfile);
-  const prompt = `Create a horizontal 16:9 picture-book visual development reference sheet for "${params.title}" laid out neatly on clean matte archival cream-white illustration paper.
-On the left and center: display the main character(s) and two signature story props crafted as hand-painted acrylic tissue-paper cutouts with clear front and side poses.
-Along the right edge: display five hand-painted rectangular acrylic tissue-paper texture swatches showing visible bristle strokes, sponge mottling, and comb-scraped paper grain matching the palette.
+  const prompt = `Create a horizontal 16:9 picture-book character design & visual development reference sheet for "${params.title}" laid out cleanly on matte archival cream-white illustration paper.
+On the left: a clear front-facing head-and-shoulders portrait of the main protagonist locking exact facial features, apparent age, facial hair (or clean-shaven face), hairstyle, and skin/feather coloring.
+In the center: a full-body standing pose of the main protagonist with their exact outfit, companion creatures (if any), and signature props crafted as hand-painted acrylic tissue-paper cutouts.
+Along the right edge: five hand-painted rectangular acrylic tissue-paper texture swatches showing visible bristle strokes, sponge mottling, and comb-scraped paper grain matching the palette.
 No text labels, no letters, no numbers, no borders, no frames.
 
 ${styleBlock}`;
@@ -441,6 +487,7 @@ export async function generateSceneKeyframe(params: {
   styleProfile: StyleProfile;
   imageQuality: ImageQualityTier;
   referenceSheetImage?: string;
+  previousKeyframeImage?: string;
   referenceMode?: ReferenceMode;
 }) {
   const model =
@@ -466,6 +513,11 @@ export async function generateSceneKeyframe(params: {
       : requestedMode;
 
   const isStyleOnly = resolvedReferenceMode === 'style-only';
+
+  const prevKeyframeData =
+    !isStyleOnly && params.previousKeyframeImage
+      ? await resolveImageToInlineData(params.previousKeyframeImage)
+      : null;
 
   const backdropCue =
     params.backgroundTone === 'moonlit-indigo'
@@ -493,13 +545,27 @@ export async function generateSceneKeyframe(params: {
     });
   }
 
-  const referenceInstruction = refData
-    ? 'REFERENCE LOOKUP RULE: Use the attached Eric Carle tissue-paper collage reference sheet strictly as a visual design lookup for painted-paper texture, color swatches, brushstroke grain, and the design of characters that are explicitly named in "Scene composition" below.'
-    : '';
+  if (prevKeyframeData) {
+    parts.push({
+      inlineData: {
+        data: prevKeyframeData.data,
+        mimeType: prevKeyframeData.mimeType,
+      },
+    });
+  }
+
+  const referenceInstruction =
+    refData && prevKeyframeData
+      ? 'STRICT CHARACTER IDENTITY & CONTINUITY LOCK: Attached Image 1 is the Master Character Reference Sheet and Attached Image 2 is the immediately preceding scene frame from this exact same film. The protagonist MUST be the EXACT SAME PERSON/CREATURE across both images: preserve the exact same apparent age, facial structure, facial hair (or clean-shaven face — NEVER add or remove a mustache, goatee, beard, or stubble, and NEVER age the character or add gaunt wrinkles), exact hairstyle, exact skin/feather tones, exact clothing/tunic, and exact companion creatures/props. Maintain visual palette and tissue-paper craft continuity with Image 2 while staging the NEW camera composition and action described below.'
+      : refData
+        ? 'STRICT CHARACTER IDENTITY LOCK: Use the attached Master Character Reference Sheet to preserve the EXACT SAME protagonist face, apparent age, facial hair (or clean-shaven face — NEVER add or remove beards/mustaches/stubble or age the character), hairstyle, outfit, companion creatures, and painted tissue-paper texture for every character explicitly named in "Scene composition" below.'
+        : prevKeyframeData
+          ? 'STRICT VISUAL CONTINUITY LOCK: Attached is the immediately preceding scene frame from this exact same film. Keep the EXACT SAME protagonist face, age, facial hair, hairstyle, clothing, companion creatures, and tissue-paper craft while staging the NEW camera composition and action described below.'
+          : '';
 
   const castingRule = isStyleOnly
     ? 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, figures, and objects explicitly described in "Scene composition" below. Do NOT introduce any unmentioned characters, animals, birds, or creatures.'
-    : 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, creatures, and objects explicitly mentioned in "Scene composition" below. NEVER copy or insert unmentioned characters, animals, birds, or extra figures from the reference sheet or Character Design Lookup.';
+    : 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, creatures, and objects explicitly mentioned in "Scene composition" below. NEVER copy or insert unmentioned extra figures from the reference images.';
 
   const sceneHeader = isStyleOnly
     ? `Illustrate a full-bleed 16:9 storybook scene titled "${params.sceneTitle}".`
@@ -546,11 +612,162 @@ export async function generateSceneKeyframe(params: {
   throw new Error('Image model did not return an illustration frame.');
 }
 
+function estimateSpeechSecondsServer(text: string, language: StoryLanguage): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 5;
+  if (language === 'zh') {
+    const cjkChars = trimmed.replace(/\s+/g, '').length;
+    return Math.max(3, Math.ceil(cjkChars / 3.1 + 0.6));
+  }
+  const words = trimmed.split(/\s+/).filter(Boolean).length;
+  return Math.max(3, Math.ceil(words / 2.15 + 0.6));
+}
+
+export async function splitStoryBeat(params: {
+  storyTitle: string;
+  language: StoryLanguage;
+  characterBible: string;
+  targetParts?: number;
+  scene: {
+    title: string;
+    narrationText: string;
+    translationText: string;
+    visualPrompt: string;
+    motionPrompt: string;
+    backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+  };
+}) {
+  const partsCount = Math.max(2, Math.min(6, Math.round(Number(params.targetParts) || 2)));
+
+  const response = await withV1BetaFallback((ai) =>
+    ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Split this single storybook scene from "${params.storyTitle}" into exactly ${partsCount} consecutive cinematic picture-book beats so EVERY beat's narration reads cleanly in 6–11 seconds (roughly 18–34 Chinese characters or 12–22 English words, strictly under the 15s single-shot animation limit).
+
+Original Beat Title: ${params.scene.title}
+Original Narration (${params.language === 'zh' ? 'Simplified Mandarin Chinese' : 'English'}): ${params.scene.narrationText}
+Original Translation: ${params.scene.translationText || '(none)'}
+Original Visual Prompt: ${params.scene.visualPrompt}
+Original Motion Prompt: ${params.scene.motionPrompt}
+Original Backdrop Tone: ${params.scene.backgroundTone}
+Character Bible: ${params.characterBible}
+
+Rules:
+- Split the narration cleanly into ${partsCount} balanced segments at natural sentence, clause, or breath boundaries without dropping story meaning.
+- Give each beat a complementary camera framing/composition (e.g., establishing wide shot -> closer detail -> next visual action) in Eric Carle hand-painted acrylic tissue-paper collage style so the cut between beats feels like turning a storybook page.
+- Set referenceMode to "style-only" if the primary reference-sheet character does NOT explicitly appear in that beat's visualPrompt, or "full" if they explicitly appear.
+- Provide matching translationText, visualPrompt, motionPrompt, backgroundTone, referenceMode, and realistic durationSec (5–11) for all ${partsCount} beats.`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            beats: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  narrationText: { type: Type.STRING },
+                  translationText: { type: Type.STRING },
+                  visualPrompt: { type: Type.STRING },
+                  motionPrompt: { type: Type.STRING },
+                  backgroundTone: {
+                    type: Type.STRING,
+                    description: 'One of: daylight-paper, moonlit-indigo, warm-dusk',
+                  },
+                  referenceMode: {
+                    type: Type.STRING,
+                    description: 'One of: full, style-only, auto',
+                  },
+                  durationSec: { type: Type.INTEGER },
+                },
+                required: [
+                  'title',
+                  'narrationText',
+                  'translationText',
+                  'visualPrompt',
+                  'motionPrompt',
+                  'backgroundTone',
+                  'referenceMode',
+                  'durationSec',
+                ],
+              },
+            },
+          },
+          required: ['beats'],
+        },
+      },
+    })
+  );
+
+  const rawText = (response.text ?? '').trim();
+  if (!rawText) {
+    throw new Error('Story director returned an empty split result.');
+  }
+  const parsed = JSON.parse(rawText);
+  if (!Array.isArray(parsed?.beats) || parsed.beats.length < 2) {
+    throw new Error('Could not split this beat into shot-sized scenes.');
+  }
+  return { beats: parsed.beats.slice(0, partsCount) };
+}
+
+export function normalizeOmniDurationSec(input: unknown): number {
+  if (typeof input === 'number' && Number.isFinite(input)) {
+    return Math.max(3, Math.min(15, Math.round(input)));
+  }
+  if (typeof input === 'string') {
+    const parsed = parseInt(input.replace(/[^0-9]/g, ''), 10);
+    if (Number.isFinite(parsed)) {
+      return Math.max(3, Math.min(15, parsed));
+    }
+  }
+  return 6;
+}
+
+async function extractVideoDataUrl(
+  videoPart: { data?: string; uri?: string; mime_type?: string } | undefined
+): Promise<{ videoDataUrl: string; mimeType: string }> {
+  if (!videoPart) {
+    throw new Error('Video generation completed without returning a video output.');
+  }
+
+  if (videoPart.data) {
+    const mimeType = videoPart.mime_type || 'video/mp4';
+    return {
+      videoDataUrl: `data:${mimeType};base64,${videoPart.data}`,
+      mimeType,
+    };
+  }
+
+  if (videoPart.uri) {
+    const apiKey = process.env.GEMINI_API_KEY || '';
+    const fetched = await fetch(videoPart.uri, {
+      headers: apiKey ? { 'x-goog-api-key': apiKey } : undefined,
+    });
+    if (!fetched.ok) {
+      throw new Error(`Failed to retrieve generated video stream (${fetched.status}).`);
+    }
+    const arrayBuf = await fetched.arrayBuffer();
+    const mimeType = videoPart.mime_type || fetched.headers.get('content-type') || 'video/mp4';
+    return {
+      videoDataUrl: `data:${mimeType};base64,${Buffer.from(arrayBuf).toString('base64')}`,
+      mimeType,
+    };
+  }
+
+  throw new Error('Video output did not include data or a downloadable URI.');
+}
+
 export async function generateSceneVideo(params: {
   keyframeImage: string;
   motionPrompt: string;
+  visualPrompt?: string;
+  narrationText?: string;
+  translationText?: string;
+  language?: StoryLanguage;
   styleProfile: StyleProfile;
-  duration: '5s' | '8s';
+  durationSec: number;
 }) {
   const ai = getAiClient('v1beta');
   const keyframeData = await resolveImageToInlineData(params.keyframeImage);
@@ -558,9 +775,29 @@ export async function generateSceneVideo(params: {
     throw new Error('A valid scene keyframe image is required before rendering AI video.');
   }
 
-  const compiledPrompt = `Animate this exact hand-painted acrylic tissue-paper collage illustration in the gentle 2D cutout stop-motion film style of the 1993 animated adaptation of "The Very Hungry Caterpillar".
-Motion direction: ${params.motionPrompt}
-Style lock: Preserve every scissor-cut paper edge, painted acrylic brushstroke, translucent tissue overlap, and flat 2D picture-book cutout aesthetic from the starting frame. Keep camera motion calm and steady like a multi-plane animation stand. Subtle organic cutout articulation at a charming handcrafted storybook cadence. Never transform into 3D CGI, never add text or watermarks.`;
+  const safeDurationSec = normalizeOmniDurationSec(params.durationSec);
+  const cleanNarration = (params.narrationText || '').trim();
+  const cleanTranslation = (params.translationText || '').trim();
+  const narrativeContextLine =
+    params.language === 'zh'
+      ? cleanTranslation && cleanNarration
+        ? `Spoken voiceover narrative for this beat (act out this physical event clearly through character & environment animation—NEVER draw text, letters, subtitles, or speech bubbles on screen): "${cleanTranslation}" (original Mandarin narration: "${cleanNarration}")`
+        : cleanNarration
+          ? `Spoken voiceover narrative for this beat (act out this physical event clearly through character & environment animation—NEVER draw text, letters, or subtitles on screen): "${cleanNarration}"`
+          : ''
+      : cleanNarration
+        ? `Spoken voiceover narrative for this beat (act out this physical event clearly through character & environment animation—NEVER draw text, letters, subtitles, or speech bubbles on screen): "${cleanNarration}"`
+        : '';
+
+  const compiledPrompt = [
+    `Animate this exact hand-painted acrylic tissue-paper collage illustration as ONE continuous, lively ${safeDurationSec}-second animated 2D paper-cutout film shot in the handcrafted stop-motion spirit of the 1993 animated adaptation of "The Very Hungry Caterpillar".`,
+    narrativeContextLine,
+    `Primary physical action choreography: ${params.motionPrompt}`,
+    `DYNAMIC ARTICULATION REQUIREMENT (CRITICAL): Bring the cut-paper characters and environment genuinely alive across the full ${safeDurationSec} seconds! Articulate jointed paper limbs, body posture, leaning/striding/bending, head turns, facial expression shifts, flapping wings, swaying hair/cloth/snakes, rushing painted river waves, pulsing sun rays, and drifting sky paper layers so the action visibly progresses from Start -> Middle -> End. STRICTLY FORBIDDEN: Do NOT merely pan, zoom, or slide a frozen still image! Do NOT freeze the character in place, do NOT snap back to the opening pose, do NOT loop, and do NOT cut to a different scene.`,
+    'IDENTITY & STYLE LOCK: Keep the EXACT SAME character face, age, facial hair (or clean-shaven face — NEVER invent beards/mustaches mid-shot), outfit, scissor-cut paper edges, painted acrylic brushstrokes, and flat 2D picture-book collage craft from the starting frame. Never morph into 3D CGI, never add text, captions, or watermarks.',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const interaction = await ai.interactions.create(
     {
@@ -578,50 +815,26 @@ Style lock: Preserve every scissor-cut paper edge, painted acrylic brushstroke, 
         },
       ],
       background: false,
-      store: true,
+      store: false,
       stream: false,
       response_format: {
         type: 'video',
         aspect_ratio: '16:9',
-        duration: params.duration === '8s' ? '8s' : '5s',
+        duration: `${safeDurationSec}s`,
         resolution: '720p',
       },
     },
     { timeout: 300000 }
   );
 
-  const videoPart = interaction.output_video;
-  if (!videoPart) {
-    throw new Error('Video generation completed without returning a video output.');
-  }
+  const video = await extractVideoDataUrl(interaction.output_video);
 
-  if (videoPart.data) {
-    const mimeType = videoPart.mime_type || 'video/mp4';
-    return {
-      videoDataUrl: `data:${mimeType};base64,${videoPart.data}`,
-      mimeType,
-      interactionId: interaction.id,
-    };
-  }
-
-  if (videoPart.uri) {
-    const apiKey = process.env.GEMINI_API_KEY || '';
-    const fetched = await fetch(videoPart.uri, {
-      headers: apiKey ? { 'x-goog-api-key': apiKey } : undefined,
-    });
-    if (!fetched.ok) {
-      throw new Error(`Failed to retrieve generated video stream (${fetched.status}).`);
-    }
-    const arrayBuf = await fetched.arrayBuffer();
-    const mimeType = videoPart.mime_type || fetched.headers.get('content-type') || 'video/mp4';
-    return {
-      videoDataUrl: `data:${mimeType};base64,${Buffer.from(arrayBuf).toString('base64')}`,
-      mimeType,
-      interactionId: interaction.id,
-    };
-  }
-
-  throw new Error('Video output did not include data or a downloadable URI.');
+  return {
+    videoDataUrl: video.videoDataUrl,
+    mimeType: video.mimeType,
+    interactionId: interaction.id,
+    durationSec: safeDurationSec,
+  };
 }
 
 export async function generateSceneNarration(params: {
@@ -634,8 +847,8 @@ export async function generateSceneNarration(params: {
 
   const styleCue =
     params.language === 'zh'
-      ? 'Warm, gentle, expressive Mandarin Chinese children’s picture-book storyteller with unhurried pacing and poetic wonder'
-      : 'Warm, gentle, expressive children’s picture-book narrator in the classic bedtime film style, unhurried and clear';
+      ? 'Warm, expressive, naturally paced Mandarin Chinese children’s picture-book storyteller with clear articulation and gentle storybook cadence'
+      : 'Warm, expressive, naturally paced children’s picture-book narrator in the classic animated film style, clear and engaging';
 
   const response = await withV1BetaFallback((ai) =>
     ai.models.generateContent({

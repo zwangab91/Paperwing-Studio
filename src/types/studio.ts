@@ -14,6 +14,8 @@ export type ImageQualityTier = 'standard' | 'high';
 
 export type VoiceName = 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir';
 
+export type VideoDurationMode = 'auto' | '5s' | '8s' | '10s' | '12s' | '15s';
+
 export interface PaletteSwatch {
   name: string;
   hex: string;
@@ -45,6 +47,8 @@ export interface StoryScene {
   keyframeStatus: AssetStatus;
   keyframeError?: string;
   videoClipUrl?: string;
+  videoDurationSec?: number;
+  videoRenderedNarrationText?: string;
   videoInteractionId?: string;
   videoStatus: AssetStatus;
   videoError?: string;
@@ -81,13 +85,12 @@ export interface StoryProject {
   isPilot: boolean;
   coverImage: string;
   sourceText: string;
-  targetSceneCount: number;
   useSearchGrounding?: boolean;
   groundingSources?: GroundingSource[];
   groundingTrace?: GroundingTrace;
   voiceName: VoiceName;
   imageQuality: ImageQualityTier;
-  videoClipDuration: '5s' | '8s';
+  videoClipDuration: VideoDurationMode;
   styleProfile: StyleProfile;
   referenceSheetImage?: string;
   referenceSheetStatus: AssetStatus;

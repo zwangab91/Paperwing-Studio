@@ -114,8 +114,13 @@ export default function App() {
             return migrated;
           }
 
+          const hasAnyRenderedVideo = existing.scenes.some((s) => Boolean(s.videoClipUrl));
           return {
             ...existing,
+            videoClipDuration:
+              !existing.videoClipDuration || (!hasAnyRenderedVideo && existing.videoClipDuration === '5s')
+                ? 'auto'
+                : existing.videoClipDuration,
             coverImage: def.coverImage,
             scenes: existing.scenes.map((rawScene) =>
               normalizeLegacyScene(
@@ -128,10 +133,17 @@ export default function App() {
         });
         const customSaved = saved
           .filter((p) => !p.isPilot)
-          .map((proj) => ({
-            ...proj,
-            scenes: proj.scenes.map((rawScene) => normalizeLegacyScene(rawScene, proj.language)),
-          }))
+          .map((proj) => {
+            const hasAnyRenderedVideo = proj.scenes.some((s) => Boolean(s.videoClipUrl));
+            return {
+              ...proj,
+              videoClipDuration:
+                !proj.videoClipDuration || (!hasAnyRenderedVideo && proj.videoClipDuration === '5s')
+                  ? 'auto'
+                  : proj.videoClipDuration,
+              scenes: proj.scenes.map((rawScene) => normalizeLegacyScene(rawScene, proj.language)),
+            };
+          })
           .sort((a, b) => b.updatedAt - a.updatedAt);
         return [...mergedPilots, ...customSaved];
       });
@@ -169,7 +181,6 @@ export default function App() {
     nativeTitle: string;
     language: StoryLanguage;
     sourceText: string;
-    targetSceneCount: number;
   }) => {
     const id = `custom-${Date.now()}`;
     const slug = input.title
@@ -187,10 +198,9 @@ export default function App() {
       isPilot: false,
       coverImage: '',
       sourceText: input.sourceText,
-      targetSceneCount: input.targetSceneCount,
       voiceName: input.language === 'zh' ? 'Kore' : 'Zephyr',
-      imageQuality: 'standard',
-      videoClipDuration: '5s',
+      imageQuality: 'high',
+      videoClipDuration: 'auto',
       styleProfile: {
         paperTexture: 'rich-acrylic',
         edgeStyle: 'crisp-scissor',
@@ -310,6 +320,7 @@ export default function App() {
               <StageKeyframes
                 project={activeProject}
                 onUpdateProject={handleUpdateActiveProject}
+                onGoToStory={() => setActiveStage('story')}
                 onGoToStyle={() => setActiveStage('style')}
                 onNextStage={() => setActiveStage('motion')}
               />
@@ -319,6 +330,7 @@ export default function App() {
               <StageMotionAudio
                 project={activeProject}
                 onUpdateProject={handleUpdateActiveProject}
+                onGoToStory={() => setActiveStage('story')}
                 onNextStage={() => setActiveStage('screening')}
               />
             )}

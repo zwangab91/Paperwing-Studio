@@ -22,10 +22,9 @@ export function createInitialPilotProjects(): StoryProject[] {
       coverImage: PILOT_COVER_PATHS.caterpillar,
       sourceText:
         'In the light of the moon a little egg lay on a big green leaf. One Sunday morning the warm sun came up and—pop!—out of the egg came a tiny and very hungry caterpillar. He started to look for some food. Across the week he nibbled straight through a crisp red apple, sweet green pears, purple plums, ripe strawberries, and bright oranges, growing bigger with every bite. At last he nibbled through one nice fresh green leaf, felt much better, and built a small cozy house called a cocoon around himself. After two quiet weeks, he nibbled a hole, pushed his way out, and unfolded into a magnificent painted butterfly.',
-      targetSceneCount: 5,
       voiceName: 'Kore',
-      imageQuality: 'standard',
-      videoClipDuration: '5s',
+      imageQuality: 'high',
+      videoClipDuration: 'auto',
       styleProfile: {
         paperTexture: 'rich-acrylic',
         edgeStyle: 'crisp-scissor',
@@ -154,10 +153,9 @@ export function createInitialPilotProjects(): StoryProject[] {
       coverImage: PILOT_COVER_PATHS.redRidingHood,
       sourceText:
         'Once upon a time a cheerful little girl wore a bright scarlet hooded cloak stitched by her grandmother. One sunny morning her mother packed a woven basket of warm bread and honey for Grandmother’s woodland cottage. Along the winding pine path, Red Riding Hood met a clever grey wolf who raced ahead to the cottage. Reaching the porch, Red Riding Hood noticed Grandmother’s surprisingly large ears, bright eyes, and wide smile—just in time for a kind woodcutter passing by to chase the mischievous wolf back into the deep forest, leaving Grandmother and Red Riding Hood to share tea and cakes together.',
-      targetSceneCount: 5,
       voiceName: 'Zephyr',
-      imageQuality: 'standard',
-      videoClipDuration: '5s',
+      imageQuality: 'high',
+      videoClipDuration: 'auto',
       styleProfile: {
         paperTexture: 'rich-acrylic',
         edgeStyle: 'crisp-scissor',
@@ -286,10 +284,9 @@ export function createInitialPilotProjects(): StoryProject[] {
       coverImage: PILOT_COVER_PATHS.jingwei,
       sourceText:
         '《山海经·北山经》记载：炎帝的小女儿女娃非常喜爱大海。有一天，她去东海游玩，不幸溺水再也没有回来。女娃化作一只居住在发鸠山上的小鸟，名叫“精卫”——它形似乌鸦，头上有精致的花纹，长着洁白的尖喙和赤红的双足（其状如乌，文首，白喙，赤足），常发出清脆的“精卫、精卫”鸣声。为了不让东海再吞噬生灵，精卫每日飞往西山，用白喙衔起树枝与小石子，飞越辽阔海面投进东海。无论风浪多大，它始终振翅不息，立志将东海填平。',
-      targetSceneCount: 5,
       voiceName: 'Kore',
-      imageQuality: 'standard',
-      videoClipDuration: '5s',
+      imageQuality: 'high',
+      videoClipDuration: 'auto',
       styleProfile: {
         paperTexture: 'rich-acrylic',
         edgeStyle: 'crisp-scissor',
@@ -354,8 +351,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           id: 'jw-s3',
           index: 3,
           title: '化作精卫鸟 · Reborn as Jingwei',
-          narrationText: '女娃并没有屈服，她化作一只形似乌鸦的勇敢精卫鸟——头有花纹、白喙赤足，展翅飞向辽阔的天空。',
-          translationText: 'Unbroken in spirit, she was reborn as the crow-like Jingwei bird—patterned crown, pure white beak, and crimson-red feet—soaring into the wide sky.',
+          narrationText: '女娃化作一只形似乌鸦的精卫鸟——头有花纹、白喙赤足，展翅飞向天空。',
+          translationText: 'Nüwa was reborn as the crow-like Jingwei bird—patterned crown, white beak, and red feet—soaring into the sky.',
           visualPrompt:
             'Close-up hero portrait in hand-painted acrylic tissue-paper collage on clean cream archival paper: the crow-shaped mythical Jingwei bird spreading wide layered ink-black, charcoal, and midnight-indigo painted paper wings, with ornate cream-and-ochre geometric patterned head feathers, a crisp pure ivory-white pointed beak, and vivid cinnabar-red feet rising above gentle blue waves.',
           motionPrompt:
@@ -390,8 +387,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           id: 'jw-s5',
           index: 5,
           title: '矢志填东海 · Never Giving Up',
-          narrationText: '日复一日，年复一年，白喙赤足的精卫鸟迎着海风振翅高飞，将木枝与石子投入蔚蓝的东海，永不放弃。',
-          translationText: 'Day after day, year after year, the white-beaked, red-footed Jingwei braved the sea winds, dropping twigs and pebbles into the blue Eastern Sea without ever giving up.',
+          narrationText: '日复一日，白喙赤足的精卫鸟迎风飞翔，将木枝与石子投入东海，永不放弃。',
+          translationText: 'Day after day, the white-beaked, red-footed Jingwei braved the wind, dropping twigs and pebbles into the Eastern Sea.',
           visualPrompt:
             'A courageous crow-shaped Jingwei bird with layered ink-black, charcoal, and midnight-blue painted tissue-paper wings, ornate cream-and-gold patterned head feathers, a crisp ivory-white pointed beak, and vivid cinnabar-red talons soaring steadily above rolling cobalt and indigo painted tissue-paper ocean waves while carrying a brown twig and speckled pebble, distant burnt-sienna West Mountain on the horizon against crisp archival cream sky.',
           motionPrompt:
@@ -418,16 +415,15 @@ export function createInitialPilotProjects(): StoryProject[] {
       coverImage: PILOT_COVER_PATHS.kuafu,
       sourceText:
         '远古时候，北方住着一位身材高大、心地善良的巨人夸父。他看见太阳每天东升西落，让大地陷入寒冷的黑夜，便决心追上太阳，把光明永远留给人们。夸父手握木杖，迈开大步跨过层层高山与峡谷，一路迎着炽热的金光向西奔跑。跑得口渴难耐时，他一口气喝干了奔腾的黄河与渭河，仍未解渴，便继续向北方大泽前行。最终夸父力竭倒下，但他手中落地的木杖化作了一片繁茂绚丽的桃林，四季常绿、硕果累累，为后来所有的旅人遮风挡雨、带来甘甜与希望。',
-      targetSceneCount: 5,
       voiceName: 'Charon',
-      imageQuality: 'standard',
-      videoClipDuration: '5s',
+      imageQuality: 'high',
+      videoClipDuration: 'auto',
       styleProfile: {
         paperTexture: 'rich-acrylic',
         edgeStyle: 'crisp-scissor',
         backdropStyle: 'archival-cream',
         characterBible:
-          'Kuafu is a heroic, noble folkloric giant crafted from bold geometric hand-painted tissue-paper cutouts: warm terracotta-sienna skin, flowing indigo-and-charcoal cut-paper hair, an indigo and golden-ochre draped tunic, and a tall wood-grain painted staff. The Sun is an oversized blazing disc of layered vermilion, tangerine, and cadmium-yellow painted tissue-paper strips.',
+          'Kuafu is a heroic, youthful-prime folkloric giant (always clean-shaven with smooth jawline—NEVER a mustache, goatee, stubble, or elderly wrinkles) crafted from bold geometric hand-painted tissue-paper cutouts: warm terracotta-sienna skin, thick wild charcoal-and-indigo shoulder-length cut-paper hair, an indigo and golden-ochre draped tunic, and a tall wood-grain painted staff. The Sun is an oversized blazing disc of layered vermilion, tangerine, and cadmium-yellow painted tissue-paper strips.',
         palette: [
           { name: 'Blazing Vermilion', hex: '#E04322', usage: 'Oversized radiant sun core and rays' },
           { name: 'Solar Marigold', hex: '#F5B700', usage: 'Sunbeams and warm sky reflections' },
@@ -450,12 +446,12 @@ export function createInitialPilotProjects(): StoryProject[] {
           id: 'kf-s1',
           index: 1,
           title: '誓留光明 · Vow to Keep the Light',
-          narrationText: '远古的群山之间住着善良的巨人夸父，他望着西沉的红日，立志追上太阳，把温暖与光明留在大地上。',
-          translationText: 'Among ancient peaks lived the kind giant Kuafu, who gazed at the setting red sun and vowed to catch it and keep its warmth on earth.',
+          narrationText: '远古群山间住着善良的巨人夸父，他望着西沉的红日，立志追上太阳留住光明。',
+          translationText: 'Among ancient peaks lived the kind giant Kuafu, who vowed to chase the setting sun and keep its light on earth.',
           visualPrompt:
             'A noble folkloric giant crafted from terracotta, indigo, and ochre painted tissue paper standing atop layered olive-green mountain peaks holding a textured wooden staff, gazing determinedly toward a glowing orange-and-gold cut-paper sun on the horizon against crisp archival cream paper.',
           motionPrompt:
-            'Gentle 2D paper-cutout animation: Kuafu’s indigo cut-paper hair flutters in the mountain wind as he raises his wooden staff toward the glowing layered tissue-paper sun.',
+            'Start: Kuafu stands tall on the olive ridge gazing westward. Middle: He raises his wooden staff high overhead with both jointed arms as his dark cut-paper hair whips in the wind. End: The blazing layered sun pulses brighter on the horizon as he leans forward into a launch stance.',
           backgroundTone: 'warm-dusk',
           referenceMode: 'full',
           durationSec: 6,
@@ -471,10 +467,10 @@ export function createInitialPilotProjects(): StoryProject[] {
           narrationText: '夸父手握木杖，迈开大步飞跃一座又一座高山，迎着万丈光芒向着火红的太阳奋力奔跑！',
           translationText: 'Staff in hand, Kuafu leaped across towering mountain peaks, racing headlong into the golden rays toward the blazing sun!',
           visualPrompt:
-            'Heroic giant Kuafu in terracotta and indigo painted tissue-paper cutouts striding energetically across stylized jagged olive-green and umber cut-paper mountain peaks holding a textured wooden staff, chasing a magnificent oversized sun built from radiating vermilion, tangerine, and yellow painted tissue-paper strips on clean archival cream paper.',
+            'Heroic clean-shaven giant Kuafu in terracotta and indigo painted tissue-paper cutouts striding energetically across stylized jagged olive-green and umber cut-paper mountain peaks holding a textured wooden staff, chasing a magnificent oversized sun built from radiating vermilion, tangerine, and yellow painted tissue-paper strips against a warm sunset-wash paper sky.',
           motionPrompt:
-            'Energetic 2D tissue-paper cutout stop-motion: Kuafu strides rhythmically across the layered paper peaks while the oversized sun’s painted vermilion and gold rays pulse and rotate.',
-          backgroundTone: 'daylight-paper',
+            'Start: Kuafu pushes off the left peak with his bent front knee and swings his wooden staff forward. Middle: His jointed legs pump in full rhythmic running strides leaping from ridge to ridge while dust puffs rise behind his heels. End: The blazing sun rotates its cut-paper rays as Kuafu bounds ahead across the glowing skyline.',
+          backgroundTone: 'warm-dusk',
           referenceMode: 'full',
           durationSec: 7,
           keyframeImage: PILOT_COVER_PATHS.kuafu,
@@ -490,10 +486,10 @@ export function createInitialPilotProjects(): StoryProject[] {
           narrationText: '漫长的奔跑让夸父口渴难耐，他俯下身去，大口喝干了奔腾的黄河与渭河之水。',
           translationText: 'Parched by the long chase, Kuafu knelt down and drank the rushing waters of the Yellow and Wei Rivers dry.',
           visualPrompt:
-            'A wide 2D acrylic tissue-paper collage showing giant Kuafu kneeling beside sweeping, swirling ribbons of cerulean, cobalt, and ochre combed tissue-paper rivers winding between terraced brown-and-green cut-paper hills under a bright marigold sun on clean cream paper.',
+            'A wide 2D acrylic tissue-paper collage showing clean-shaven giant Kuafu kneeling beside sweeping, swirling ribbons of cerulean, cobalt, and ochre combed tissue-paper rivers winding between terraced brown-and-green cut-paper hills under a blazing marigold sun in a warm dusk-wash sky.',
           motionPrompt:
-            '2D paper-cutout animation: swirling painted blue paper river bands ripple and flow smoothly as Kuafu leans down beside the bank and shimmering paper droplets lift into the warm air.',
-          backgroundTone: 'daylight-paper',
+            'Start: Kuafu plants his wooden staff into the riverbank and drops onto one knee. Middle: He bends his torso low, scoops sparkling cerulean paper-cut water toward his mouth in big rhythmic arcs as the river ribbons surge and shrink. End: Shimmering cut-paper droplets scatter as the riverbed narrows and Kuafu lifts his head still gazing toward the glowing sun.',
+          backgroundTone: 'warm-dusk',
           referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -510,7 +506,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           visualPrompt:
             'Poetic quiet 2D tissue-paper collage: soft layered bands of amber, rose-coral, and dusk-violet translucent tissue paper glowing behind gentle rolling hills, where Kuafu’s textured painted wooden staff rests diagonally on the earth with tiny glowing emerald leaf buds beginning to sprout along its bark.',
           motionPrompt:
-            'Serene 2D paper-cutout animation: warm translucent sunset paper washes glow gently while tiny fresh green paper leaf buds unfurl one by one along the resting wooden staff.',
+            'Start: The warm sunset sky bands shimmer softly above the resting wooden staff. Middle: Tiny cut-paper emerald leaf buds pop open one by one along the bark and curl upward into slender shoots. End: A soft golden breeze carries the first pink blossom petals drifting across the warm twilight horizon.',
           backgroundTone: 'warm-dusk',
           referenceMode: 'style-only',
           durationSec: 6,
@@ -523,8 +519,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           id: 'kf-s5',
           index: 5,
           title: '十里桃林 · The Blooming Peach Grove',
-          narrationText: '奇迹发生了！木杖化作一片绚丽繁茂的桃林，粉红花瓣随风起舞，甜美桃果为世世代代的旅人送去清凉与希望。',
-          translationText: 'A miracle bloomed! His staff transformed into a lush peach grove—pink petals dancing in the wind, offering shade and sweet fruit to travelers forever.',
+          narrationText: '木杖化作一片绚丽桃林，粉红花瓣随风起舞，为后来旅人送去清凉与甘甜。',
+          translationText: 'His staff bloomed into a lush peach grove—pink petals dancing in the wind, offering shade and sweet fruit to travelers.',
           visualPrompt:
             'A radiant celebratory Eric Carle tissue-paper collage filling clean archival cream paper: a lush grove of stylized blossoming peach trees crafted from textured brown paper trunks, vibrant emerald and lime layered leaves, soft coral-pink tissue-paper blossoms, and plump rosy-gold painted peaches with floating pink petals drifting through golden sunbeams.',
           motionPrompt:

@@ -1,11 +1,12 @@
 import { ArrowRight, Check, Expand, Image as ImageIcon, Loader2, RefreshCw, Square, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { ImageQualityTier, ReferenceMode, StoryProject, StoryScene } from '../types/studio';
-import { requestSceneKeyframe } from '../utils/apiClient';
+import { requestSceneKeyframe, requestStyleSheet } from '../utils/apiClient';
 
 interface StageKeyframesProps {
   project: StoryProject;
   onUpdateProject: (updater: (prev: StoryProject) => StoryProject) => void;
+  onGoToStory: () => void;
   onGoToStyle: () => void;
   onNextStage: () => void;
 }
@@ -13,15 +14,23 @@ interface StageKeyframesProps {
 export function StageKeyframes({
   project,
   onUpdateProject,
+  onGoToStory,
   onGoToStyle,
   onNextStage,
 }: StageKeyframesProps) {
   const [isBatchRunning, setIsBatchRunning] = useState(false);
+  const [batchNote, setBatchNote] = useState<string | null>(null);
   const [lightboxScene, setLightboxScene] = useState<StoryScene | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const readyCount = project.scenes.filter((s) => Boolean(s.keyframeImage)).length;
-  const effectiveReference = project.referenceSheetImage || project.coverImage;
+  const voicesReady = project.scenes.filter((s) => Boolean(s.narrationAudio)).length;
+  // Never fall back to a pre-grounded pilot cover image once Search Grounding has rewritten the Character Bible
+  const canUsePilotCoverFallback = Boolean(
+    project.isPilot && !project.groundingTrace && project.coverImage
+  );
+  const effectiveReference =
+    project.referenceSheetImage || (canUsePilotCoverFallback ? project.coverImage : undefined);
 
   const updateScene = (sceneId: string, patch: Partial<StoryScene>) => {
     onUpdateProject((prev) => ({
@@ -31,11 +40,40 @@ export function StageKeyframes({
     }));
   };
 
-  const generateSingleKeyframe = async (scene: StoryScene, signal?: AbortSignal) => {
+  const findPreviousFullKeyframe = (sceneId: string): string | undefined => {
+    const idx = project.scenes.findIndex((s) => s.id === sceneId);
+    if (idx <= 0) return undefined;
+    for (let i = idx - 1; i >= 0; i--) {
+      const prevScene = project.scenes[i];
+      if (
+        prevScene.keyframeImage &&
+        prevScene.referenceMode !== 'style-only' &&
+        prevScene.lastResolvedReferenceMode !== 'style-only'
+      ) {
+        return prevScene.keyframeImage;
+      }
+    }
+    return undefined;
+  };
+
+  const generateSingleKeyframe = async (
+    scene: StoryScene,
+    signal?: AbortSignal,
+    overrides?: {
+      referenceSheetImage?: string;
+      previousKeyframeImage?: string;
+    }
+  ): Promise<{ imageDataUrl: string; resolvedReferenceMode: 'full' | 'style-only' } | null> => {
     const activeReferenceMode: ReferenceMode =
       scene.referenceMode === 'style-only' || scene.referenceMode === 'full'
         ? scene.referenceMode
         : 'auto';
+    const refImage = overrides?.referenceSheetImage ?? effectiveReference;
+    const prevKf =
+      activeReferenceMode === 'style-only'
+        ? undefined
+        : overrides?.previousKeyframeImage ?? findPreviousFullKeyframe(scene.id);
+
     updateScene(scene.id, { keyframeStatus: 'generating', keyframeError: undefined });
     try {
       const result = await requestSceneKeyframe(
@@ -46,8 +84,8 @@ export function StageKeyframes({
           backgroundTone: scene.backgroundTone,
           styleProfile: project.styleProfile,
           imageQuality: project.imageQuality,
-          referenceSheetImage:
-            activeReferenceMode === 'style-only' ? undefined : effectiveReference,
+          referenceSheetImage: activeReferenceMode === 'style-only' ? undefined : refImage,
+          previousKeyframeImage: prevKf,
           referenceMode: activeReferenceMode,
         },
         signal
@@ -59,13 +97,18 @@ export function StageKeyframes({
         keyframeStatus: 'ready',
         keyframeError: undefined,
       });
+      return {
+        imageDataUrl: result.imageDataUrl,
+        resolvedReferenceMode: result.resolvedReferenceMode,
+      };
     } catch (err) {
       if (signal?.aborted) {
         updateScene(scene.id, { keyframeStatus: scene.keyframeImage ? 'ready' : 'idle' });
-        return;
+        return null;
       }
       const msg = err instanceof Error ? err.message : 'Failed to illustrate scene.';
       updateScene(scene.id, { keyframeStatus: 'error', keyframeError: msg });
+      return null;
     }
   };
 
@@ -80,11 +123,75 @@ export function StageKeyframes({
     setIsBatchRunning(true);
 
     try {
-      for (const scene of targets) {
+      // Auto-generate the Stage 2 Character Reference Sheet first if missing so all scenes share a locked visual identity
+      let activeRefSheet = effectiveReference;
+      if (!activeRefSheet) {
+        setBatchNote('Locking Stage 2 Character Reference Sheet before drawing scenes...');
+        onUpdateProject((prev) => ({
+          ...prev,
+          referenceSheetStatus: 'generating',
+          referenceSheetError: undefined,
+        }));
+        try {
+          const sheetResult = await requestStyleSheet(
+            {
+              title: project.title,
+              styleProfile: project.styleProfile,
+              imageQuality: project.imageQuality,
+            },
+            controller.signal
+          );
+          if (controller.signal.aborted) return;
+          activeRefSheet = sheetResult.imageDataUrl;
+          onUpdateProject((prev) => ({
+            ...prev,
+            referenceSheetImage: sheetResult.imageDataUrl,
+            referenceSheetStatus: 'ready',
+            referenceSheetError: undefined,
+            updatedAt: Date.now(),
+          }));
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          onUpdateProject((prev) => ({
+            ...prev,
+            referenceSheetStatus: 'error',
+            referenceSheetError:
+              err instanceof Error ? err.message : 'Failed to generate reference sheet.',
+          }));
+        } finally {
+          setBatchNote(null);
+        }
+      }
+
+      // Track the most recent 'full' scene keyframe sequentially across the batch for tight visual continuity
+      let lastFullKeyframe: string | undefined;
+      if (onlyMissing && targets.length > 0) {
+        lastFullKeyframe = findPreviousFullKeyframe(targets[0].id);
+      }
+
+      for (const scene of project.scenes) {
         if (controller.signal.aborted) break;
-        await generateSingleKeyframe(scene, controller.signal);
+        const shouldGenerate = !onlyMissing || !scene.keyframeImage;
+        if (!shouldGenerate) {
+          if (
+            scene.keyframeImage &&
+            scene.referenceMode !== 'style-only' &&
+            scene.lastResolvedReferenceMode !== 'style-only'
+          ) {
+            lastFullKeyframe = scene.keyframeImage;
+          }
+          continue;
+        }
+        const res = await generateSingleKeyframe(scene, controller.signal, {
+          referenceSheetImage: activeRefSheet,
+          previousKeyframeImage: lastFullKeyframe,
+        });
+        if (res && res.resolvedReferenceMode === 'full') {
+          lastFullKeyframe = res.imageDataUrl;
+        }
       }
     } finally {
+      setBatchNote(null);
       setIsBatchRunning(false);
       abortRef.current = null;
     }
@@ -99,13 +206,27 @@ export function StageKeyframes({
       <div className="flex flex-col gap-4 border-b border-[#E4E1DA] pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <p className="font-mono text-xs text-[#57534E] tabular-nums">
-            Stage 03 · {readyCount}/{project.scenes.length} plates illustrated
+            Stage 03 · {readyCount}/{project.scenes.length} plates illustrated · {voicesReady}/
+            {project.scenes.length} voiceovers locked
           </p>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-[#18181B]">
             Scene Collage Keyframes
           </h1>
           <p className="text-sm text-[#57534E]">
-            Generate consistent 16:9 Eric Carle tissue-paper illustrations anchored to your style reference plate.
+            Generate consistent 16:9 Eric Carle tissue-paper illustrations for each locked &le;15s story beat.
+            {voicesReady < project.scenes.length && (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  onClick={onGoToStory}
+                  className="underline text-[#18181B] hover:text-[#D63A2A] cursor-pointer"
+                >
+                  Record remaining voiceovers in Stage 1 first
+                </button>{' '}
+                to lock beat lengths before illustrating.
+              </>
+            )}
           </p>
         </div>
 
@@ -114,7 +235,7 @@ export function StageKeyframes({
           onClick={onNextStage}
           className="inline-flex items-center gap-2 rounded-lg border border-[#E4E1DA] bg-white px-4 py-2 text-sm font-medium text-[#18181B] hover:bg-[#F2F0EB] whitespace-nowrap shrink-0 cursor-pointer"
         >
-          Next: Video & Audio
+          Next: AI Animation
           <ArrowRight className="h-4 w-4" />
         </button>
       </div>
@@ -137,26 +258,28 @@ export function StageKeyframes({
 
           <div className="space-y-0.5 min-w-0">
             <p className="text-sm font-medium text-[#18181B]">
-              {project.referenceSheetImage
-                ? 'Anchored to Stage 2 Character Reference Sheet'
-                : project.coverImage
-                  ? 'Anchored to Pilot Collage Reference Artwork'
-                  : 'Style Bible Text Only (No Reference Image)'}
+              {batchNote
+                ? batchNote
+                : project.referenceSheetImage
+                  ? 'Anchored to Stage 2 Character Sheet + Previous Scene Continuity'
+                  : canUsePilotCoverFallback
+                    ? 'Anchored to Pilot Collage Reference Artwork'
+                    : 'Character Sheet Will Auto-Generate Before Drawing'}
             </p>
             <p className="text-xs text-[#57534E]">
               {project.referenceSheetImage ? (
-                'Auto mode checks each scene prompt against this sheet before drawing so unmentioned characters never leak into pre-transformation or scenic beats.'
+                'Each character scene locks onto the Stage 2 Character Sheet and the previous scene frame to preserve exact face, age, clothing, and companions.'
               ) : (
                 <>
-                  Optional:{' '}
+                  Batch generation automatically creates a Stage 2 character sheet first, or{' '}
                   <button
                     type="button"
                     onClick={onGoToStyle}
                     className="underline hover:text-[#18181B] cursor-pointer"
                   >
-                    generate a dedicated character sheet in Stage 2
+                    customize it in Stage 2
                   </button>{' '}
-                  for tighter character continuity.
+                  beforehand.
                 </>
               )}
             </p>
@@ -364,12 +487,15 @@ export function StageKeyframes({
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-[#E4E1DA]">
-                  <span className="font-mono text-[11px] text-[#57534E]">
+                  <span className="font-mono text-[11px] text-[#57534E] tabular-nums">
                     {scene.backgroundTone === 'moonlit-indigo'
                       ? 'Moonlit Indigo'
                       : scene.backgroundTone === 'warm-dusk'
                         ? 'Warm Dusk'
                         : 'Archival Cream'}
+                    {scene.narrationDurationSec
+                      ? ` · ${scene.narrationDurationSec.toFixed(1)}s voice`
+                      : ` · ${scene.durationSec}s target`}
                   </span>
 
                   <button

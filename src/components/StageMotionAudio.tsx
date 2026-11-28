@@ -1,49 +1,70 @@
 import {
   ArrowRight,
-  Check,
   Film,
   Loader2,
   Mic,
-  Music,
-  RefreshCw,
+  Scissors,
   Square,
-  Volume2,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { MotionMode, StoryProject, StoryScene, VoiceName } from '../types/studio';
+import type {
+  MotionMode,
+  StoryProject,
+  StoryScene,
+  VideoDurationMode,
+} from '../types/studio';
 import {
+  computeTargetVideoDurationSec,
   measureAudioDuration,
-  requestAcousticMusic,
+  measureVideoDuration,
+  requestSceneKeyframe,
   requestSceneNarration,
   requestSceneVideo,
+  requestSplitBeat,
 } from '../utils/apiClient';
 
 interface StageMotionAudioProps {
   project: StoryProject;
   onUpdateProject: (updater: (prev: StoryProject) => StoryProject) => void;
+  onGoToStory: () => void;
   onNextStage: () => void;
 }
 
-const VOICE_OPTIONS: Array<{ id: VoiceName; label: string }> = [
-  { id: 'Kore', label: 'Kore — Warm Storyteller' },
-  { id: 'Zephyr', label: 'Zephyr — Bright & Gentle' },
-  { id: 'Puck', label: 'Puck — Playful Fable' },
-  { id: 'Charon', label: 'Charon — Deep Folkloric' },
-  { id: 'Fenrir', label: 'Fenrir — Rich Narrator' },
+const MAX_SINGLE_SHOT_VOICE_SEC = 14.0;
+
+const DURATION_MODE_OPTIONS: Array<{ id: VideoDurationMode; label: string }> = [
+  { id: 'auto', label: 'Auto (Match Voice)' },
+  { id: '5s', label: '5s' },
+  { id: '8s', label: '8s' },
+  { id: '12s', label: '12s' },
+  { id: '15s', label: '15s' },
 ];
 
 export function StageMotionAudio({
   project,
   onUpdateProject,
+  onGoToStory,
   onNextStage,
 }: StageMotionAudioProps) {
-  const [isBatchVoices, setIsBatchVoices] = useState(false);
   const [isBatchVideos, setIsBatchVideos] = useState(false);
+  const [sceneStatusNotes, setSceneStatusNotes] = useState<Record<string, string>>({});
   const abortRef = useRef<AbortController | null>(null);
 
   const voicesReady = project.scenes.filter((s) => Boolean(s.narrationAudio)).length;
   const videosReady = project.scenes.filter((s) => Boolean(s.videoClipUrl)).length;
-  const keyframesReady = project.scenes.filter((s) => Boolean(s.keyframeImage)).length;
+  const durationMode: VideoDurationMode = project.videoClipDuration || 'auto';
+
+  const setSceneNote = (sceneId: string, note: string | null) => {
+    setSceneStatusNotes((prev) => {
+      if (!note) {
+        if (!(sceneId in prev)) return prev;
+        const next = { ...prev };
+        delete next[sceneId];
+        return next;
+      }
+      return { ...prev, [sceneId]: note };
+    });
+  };
 
   const updateScene = (sceneId: string, patch: Partial<StoryScene>) => {
     onUpdateProject((prev) => ({
@@ -53,59 +74,111 @@ export function StageMotionAudio({
     }));
   };
 
-  const generateVoiceForScene = async (scene: StoryScene, signal?: AbortSignal) => {
-    updateScene(scene.id, { narrationStatus: 'generating', narrationError: undefined });
+  const ensureSceneKeyframe = async (
+    scene: StoryScene,
+    signal?: AbortSignal,
+    previousKeyframeOverride?: string
+  ): Promise<string | null> => {
+    if (scene.keyframeImage) return scene.keyframeImage;
+    updateScene(scene.id, { keyframeStatus: 'generating', keyframeError: undefined });
+    setSceneNote(scene.id, 'Illustrating collage keyframe...');
+    const canUsePilotCoverFallback = Boolean(
+      project.isPilot && !project.groundingTrace && project.coverImage
+    );
+    const effectiveReference =
+      project.referenceSheetImage || (canUsePilotCoverFallback ? project.coverImage : undefined);
+
+    let prevKf = previousKeyframeOverride;
+    if (!prevKf && scene.referenceMode !== 'style-only') {
+      const idx = project.scenes.findIndex((s) => s.id === scene.id);
+      for (let i = idx - 1; i >= 0; i--) {
+        const candidate = project.scenes[i];
+        if (
+          candidate.keyframeImage &&
+          candidate.referenceMode !== 'style-only' &&
+          candidate.lastResolvedReferenceMode !== 'style-only'
+        ) {
+          prevKf = candidate.keyframeImage;
+          break;
+        }
+      }
+    }
+
     try {
-      const result = await requestSceneNarration(
+      const kfResult = await requestSceneKeyframe(
         {
-          text: scene.narrationText,
-          language: project.language,
-          voiceName: project.voiceName,
+          storyTitle: project.title,
+          sceneTitle: scene.title,
+          visualPrompt: scene.visualPrompt,
+          backgroundTone: scene.backgroundTone,
+          styleProfile: project.styleProfile,
+          imageQuality: project.imageQuality,
+          referenceSheetImage: scene.referenceMode === 'style-only' ? undefined : effectiveReference,
+          previousKeyframeImage: scene.referenceMode === 'style-only' ? undefined : prevKf,
+          referenceMode: scene.referenceMode || 'auto',
         },
         signal
       );
-      const duration = await measureAudioDuration(result.audioDataUrl);
       updateScene(scene.id, {
-        narrationAudio: result.audioDataUrl,
-        narrationDurationSec: duration,
-        recordedNarrationText: scene.narrationText,
-        narrationStatus: 'ready',
-        narrationError: undefined,
+        keyframeImage: kfResult.imageDataUrl,
+        lastResolvedReferenceMode: kfResult.resolvedReferenceMode,
+        keyframeStatus: 'ready',
+        keyframeError: undefined,
       });
+      return kfResult.imageDataUrl;
     } catch (err) {
       if (signal?.aborted) {
-        updateScene(scene.id, { narrationStatus: scene.narrationAudio ? 'ready' : 'idle' });
-        return;
+        updateScene(scene.id, { keyframeStatus: 'idle' });
+        return null;
       }
       updateScene(scene.id, {
-        narrationStatus: 'error',
-        narrationError: err instanceof Error ? err.message : 'Failed to generate narration.',
+        keyframeStatus: 'error',
+        keyframeError: err instanceof Error ? err.message : 'Failed to generate keyframe.',
       });
+      return null;
+    } finally {
+      setSceneNote(scene.id, null);
     }
   };
 
-  const renderVideoForScene = async (scene: StoryScene, signal?: AbortSignal) => {
-    if (!scene.keyframeImage) {
-      updateScene(scene.id, {
-        videoStatus: 'error',
-        videoError: 'Generate the scene keyframe in Stage 3 first.',
-      });
-      return;
-    }
+  const renderSingleShotVideo = async (
+    scene: StoryScene,
+    keyframeImage: string,
+    measuredVoiceSec: number | undefined,
+    signal?: AbortSignal
+  ) => {
+    const targetDurationSec = computeTargetVideoDurationSec(
+      {
+        durationSec: scene.durationSec,
+        narrationDurationSec: measuredVoiceSec,
+        narrationText: scene.narrationText,
+      },
+      durationMode,
+      project.language
+    );
 
     updateScene(scene.id, { videoStatus: 'generating', videoError: undefined });
+    setSceneNote(scene.id, `Rendering ${targetDurationSec}s AI cutout animation...`);
     try {
       const result = await requestSceneVideo(
         {
-          keyframeImage: scene.keyframeImage,
+          keyframeImage,
           motionPrompt: scene.motionPrompt,
+          visualPrompt: scene.visualPrompt,
+          narrationText: scene.narrationText,
+          translationText: scene.translationText,
+          language: project.language,
           styleProfile: project.styleProfile,
-          duration: project.videoClipDuration,
+          durationSec: targetDurationSec,
         },
         signal
       );
+      const actualClipDuration =
+        (await measureVideoDuration(result.videoDataUrl)) || result.durationSec || targetDurationSec;
       updateScene(scene.id, {
         videoClipUrl: result.videoDataUrl,
+        videoDurationSec: actualClipDuration,
+        videoRenderedNarrationText: scene.narrationText,
         videoInteractionId: result.interactionId,
         motionMode: 'ai-video',
         videoStatus: 'ready',
@@ -120,27 +193,286 @@ export function StageMotionAudio({
         videoStatus: 'error',
         videoError: err instanceof Error ? err.message : 'Failed to render AI video clip.',
       });
+    } finally {
+      setSceneNote(scene.id, null);
     }
   };
 
-  const handleBatchVoices = async () => {
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setIsBatchVoices(true);
+  /**
+   * Automated Approach 1:
+   * Whenever a beat's recorded voiceover exceeds the 15s single-shot video limit,
+   * automatically break it into <=15s sub-beats and generate each sub-beat's
+   * fresh voiceover, Nano Banana collage keyframe, and (when animating) exact-duration
+   * single-shot Omni Flash clip—zero manual back-and-forth to Stage 3.
+   */
+  const autoSplitAndProduceSubBeats = async (
+    scene: StoryScene,
+    measuredSec: number,
+    options: { alsoRenderVideo: boolean; signal?: AbortSignal; depth?: number }
+  ) => {
+    const { alsoRenderVideo, signal, depth = 0 } = options;
+    const targetParts = Math.max(2, Math.min(6, Math.ceil(measuredSec / 10)));
+
+    updateScene(scene.id, {
+      narrationStatus: 'generating',
+      videoStatus: alsoRenderVideo ? 'generating' : scene.videoStatus,
+      narrationError: undefined,
+      videoError: undefined,
+    });
+    setSceneNote(
+      scene.id,
+      `Voiceover measured ${measuredSec.toFixed(1)}s (>15s) — auto-splitting into ${targetParts} beats & generating illustrations...`
+    );
+
+    let splitScenes: StoryScene[];
     try {
-      for (const scene of project.scenes) {
-        if (controller.signal.aborted) break;
-        if (!scene.narrationText.trim()) continue;
-        await generateVoiceForScene(scene, controller.signal);
+      const splitResult = await requestSplitBeat(
+        {
+          storyTitle: project.title,
+          language: project.language,
+          characterBible: project.styleProfile.characterBible,
+          targetParts,
+          scene: {
+            title: scene.title,
+            narrationText: scene.narrationText,
+            translationText: scene.translationText,
+            visualPrompt: scene.visualPrompt,
+            motionPrompt: scene.motionPrompt,
+            backgroundTone: scene.backgroundTone,
+          },
+        },
+        signal
+      );
+
+      if (signal?.aborted) {
+        setSceneNote(scene.id, null);
+        updateScene(scene.id, {
+          narrationStatus: scene.narrationAudio ? 'ready' : 'idle',
+          videoStatus: scene.videoClipUrl ? 'ready' : 'idle',
+        });
+        return;
       }
-    } finally {
-      setIsBatchVoices(false);
-      abortRef.current = null;
+
+      const stamp = Date.now();
+      splitScenes = splitResult.beats.map((b, i) => ({
+        id: `${project.id}-auto-${stamp}-${i + 1}`,
+        index: scene.index + i,
+        title: b.title,
+        narrationText: b.narrationText,
+        translationText: b.translationText || '',
+        visualPrompt: b.visualPrompt,
+        motionPrompt: b.motionPrompt,
+        backgroundTone:
+          b.backgroundTone === 'moonlit-indigo' || b.backgroundTone === 'warm-dusk'
+            ? b.backgroundTone
+            : 'daylight-paper',
+        referenceMode:
+          b.referenceMode === 'full' || b.referenceMode === 'style-only'
+            ? b.referenceMode
+            : 'auto',
+        durationSec: Math.max(3, Math.min(15, Number(b.durationSec) || 8)),
+        keyframeStatus: 'generating',
+        videoStatus: alsoRenderVideo ? 'generating' : 'idle',
+        motionMode: 'cutout-2d',
+        narrationStatus: 'generating',
+      }));
+
+      // Replace the single over-length scene in-place with the new <=15s sub-beats
+      setSceneNote(scene.id, null);
+      onUpdateProject((prev) => {
+        const idx = prev.scenes.findIndex((s) => s.id === scene.id);
+        if (idx === -1) return prev;
+        const nextList = [
+          ...prev.scenes.slice(0, idx),
+          ...splitScenes,
+          ...prev.scenes.slice(idx + 1),
+        ].map((s, i) => ({ ...s, index: i + 1 }));
+        return { ...prev, scenes: nextList, updatedAt: Date.now() };
+      });
+    } catch (err) {
+      setSceneNote(scene.id, null);
+      if (!signal?.aborted) {
+        updateScene(scene.id, {
+          narrationStatus: scene.narrationAudio ? 'ready' : 'error',
+          videoStatus: scene.videoClipUrl ? 'ready' : 'idle',
+          videoError: err instanceof Error ? err.message : 'Failed to auto-split beat.',
+        });
+      }
+      return;
     }
+
+    // Automatically produce voiceover, Nano Banana keyframe, and Omni Flash animation for each new sub-beat
+    let lastSubKeyframe: string | undefined;
+    for (const subScene of splitScenes) {
+      if (signal?.aborted) break;
+
+      // 1. Voiceover for sub-beat
+      let subVoiceSec: number | undefined;
+      setSceneNote(subScene.id, 'Recording sub-beat voiceover...');
+      try {
+        const narRes = await requestSceneNarration(
+          {
+            text: subScene.narrationText,
+            language: project.language,
+            voiceName: project.voiceName,
+          },
+          signal
+        );
+        subVoiceSec = await measureAudioDuration(narRes.audioDataUrl);
+        updateScene(subScene.id, {
+          narrationAudio: narRes.audioDataUrl,
+          narrationDurationSec: subVoiceSec,
+          recordedNarrationText: subScene.narrationText,
+          narrationStatus: 'ready',
+          narrationError: undefined,
+        });
+
+        // Guard: if a sub-beat STILL exceeds 15s (e.g. massive pasted paragraph), split once more automatically
+        if (subVoiceSec > MAX_SINGLE_SHOT_VOICE_SEC && depth < 1) {
+          setSceneNote(subScene.id, null);
+          await autoSplitAndProduceSubBeats(
+            {
+              ...subScene,
+              narrationAudio: narRes.audioDataUrl,
+              narrationDurationSec: subVoiceSec,
+              recordedNarrationText: subScene.narrationText,
+              narrationStatus: 'ready',
+            },
+            subVoiceSec,
+            { alsoRenderVideo, signal, depth: depth + 1 }
+          );
+          continue;
+        }
+      } catch (err) {
+        if (signal?.aborted) {
+          updateScene(subScene.id, {
+            narrationStatus: 'idle',
+            keyframeStatus: 'idle',
+            videoStatus: 'idle',
+          });
+          setSceneNote(subScene.id, null);
+          break;
+        }
+        updateScene(subScene.id, {
+          narrationStatus: 'error',
+          narrationError: err instanceof Error ? err.message : 'Failed to generate sub-beat voice.',
+        });
+      }
+
+      if (signal?.aborted) break;
+
+      // 2. Keyframe illustration (Nano Banana 2) right inside Stage 4
+      const subKeyframe = await ensureSceneKeyframe(subScene, signal, lastSubKeyframe);
+      if (subKeyframe && subScene.referenceMode !== 'style-only') {
+        lastSubKeyframe = subKeyframe;
+      }
+      if (signal?.aborted) break;
+
+      // 3. Exact-duration <=15s single-shot Omni Flash animation
+      if (alsoRenderVideo && subKeyframe) {
+        await renderSingleShotVideo(subScene, subKeyframe, subVoiceSec, signal);
+      } else if (alsoRenderVideo && !subKeyframe) {
+        updateScene(subScene.id, {
+          videoStatus: 'error',
+          videoError: 'Keyframe illustration failed before video render.',
+        });
+      }
+    }
+  };
+
+  const generateVoiceForScene = async (
+    scene: StoryScene,
+    signal?: AbortSignal,
+    options?: { alsoRenderVideo?: boolean }
+  ): Promise<{ split: boolean; duration: number | null }> => {
+    if (!scene.narrationText.trim()) return { split: false, duration: null };
+    updateScene(scene.id, { narrationStatus: 'generating', narrationError: undefined });
+    try {
+      const result = await requestSceneNarration(
+        {
+          text: scene.narrationText,
+          language: project.language,
+          voiceName: project.voiceName,
+        },
+        signal
+      );
+      const duration = await measureAudioDuration(result.audioDataUrl);
+
+      // Automatically split any beat whose voiceover exceeds the 15s single-shot limit
+      if (duration > MAX_SINGLE_SHOT_VOICE_SEC) {
+        const shouldAlsoAnimate =
+          Boolean(options?.alsoRenderVideo) || Boolean(scene.videoClipUrl);
+        await autoSplitAndProduceSubBeats(
+          {
+            ...scene,
+            narrationAudio: result.audioDataUrl,
+            narrationDurationSec: duration,
+            recordedNarrationText: scene.narrationText,
+          },
+          duration,
+          { alsoRenderVideo: shouldAlsoAnimate, signal }
+        );
+        return { split: true, duration };
+      }
+
+      updateScene(scene.id, {
+        narrationAudio: result.audioDataUrl,
+        narrationDurationSec: duration,
+        recordedNarrationText: scene.narrationText,
+        narrationStatus: 'ready',
+        narrationError: undefined,
+      });
+      return { split: false, duration };
+    } catch (err) {
+      if (signal?.aborted) {
+        updateScene(scene.id, { narrationStatus: scene.narrationAudio ? 'ready' : 'idle' });
+        return { split: false, duration: null };
+      }
+      updateScene(scene.id, {
+        narrationStatus: 'error',
+        narrationError: err instanceof Error ? err.message : 'Failed to generate narration.',
+      });
+      return { split: false, duration: null };
+    }
+  };
+
+  const renderVideoForScene = async (scene: StoryScene, signal?: AbortSignal) => {
+    // Audio-First: in Auto mode, ensure voiceover is recorded first so we lock exact <=15s duration
+    let measuredVoiceSec = scene.narrationDurationSec;
+    const needsVoiceRecording =
+      durationMode === 'auto' &&
+      Boolean(scene.narrationText.trim()) &&
+      (!scene.narrationAudio ||
+        !scene.narrationDurationSec ||
+        (scene.recordedNarrationText !== undefined &&
+          scene.recordedNarrationText !== scene.narrationText));
+
+    if (needsVoiceRecording) {
+      const voiceRes = await generateVoiceForScene(scene, signal, { alsoRenderVideo: true });
+      if (signal?.aborted || voiceRes.split) {
+        // If it exceeded 15s, autoSplitAndProduceSubBeats already illustrated, voiced, & animated all sub-beats!
+        return;
+      }
+      if (voiceRes.duration !== null) {
+        measuredVoiceSec = voiceRes.duration;
+      }
+    } else if (measuredVoiceSec && measuredVoiceSec > MAX_SINGLE_SHOT_VOICE_SEC) {
+      // Existing saved beat >15s: auto-split, illustrate, voice, & animate seamlessly in one click
+      await autoSplitAndProduceSubBeats(scene, measuredVoiceSec, {
+        alsoRenderVideo: true,
+        signal,
+      });
+      return;
+    }
+
+    const keyframeImage = await ensureSceneKeyframe(scene, signal);
+    if (!keyframeImage || signal?.aborted) return;
+
+    await renderSingleShotVideo(scene, keyframeImage, measuredVoiceSec, signal);
   };
 
   const handleBatchVideos = async () => {
-    const targets = project.scenes.filter((s) => Boolean(s.keyframeImage) && !s.videoClipUrl);
+    const targets = project.scenes.filter((s) => !s.videoClipUrl);
     if (targets.length === 0) return;
 
     const controller = new AbortController();
@@ -157,31 +489,8 @@ export function StageMotionAudio({
     }
   };
 
-  const handleGenerateMusic = async () => {
-    onUpdateProject((prev) => ({
-      ...prev,
-      musicStatus: 'generating',
-      musicError: undefined,
-    }));
-    try {
-      const result = await requestAcousticMusic({ musicPrompt: project.musicPrompt });
-      onUpdateProject((prev) => ({
-        ...prev,
-        musicAudio: result.audioDataUrl,
-        musicStatus: 'ready',
-        musicError: undefined,
-        updatedAt: Date.now(),
-      }));
-    } catch (err) {
-      onUpdateProject((prev) => ({
-        ...prev,
-        musicStatus: 'error',
-        musicError: err instanceof Error ? err.message : 'Failed to compose acoustic score.',
-      }));
-    }
-  };
-
-  const anyBatchRunning = isBatchVoices || isBatchVideos;
+  const anyBatchRunning = isBatchVideos;
+  const anyMissingVideos = project.scenes.some((s) => !s.videoClipUrl);
 
   return (
     <div className="space-y-8">
@@ -189,13 +498,13 @@ export function StageMotionAudio({
         <div className="space-y-1">
           <p className="font-mono text-xs text-[#57534E] tabular-nums">
             Stage 04 · {videosReady}/{project.scenes.length} AI clips · {voicesReady}/
-            {project.scenes.length} voiceovers
+            {project.scenes.length} voiceovers locked
           </p>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-[#18181B]">
-            Video Animation & Audio Production
+            AI Cutout Animation
           </h1>
           <p className="text-sm text-[#57534E]">
-            Keep instant 2D cutout motion or upgrade any scene to AI stop-motion video, record native-language narration, and compose a gentle acoustic soundtrack.
+            Render exact-duration (3–15s) single-shot Omni Flash animations matched to each beat’s locked Stage 1 voiceover.
           </p>
         </div>
 
@@ -204,7 +513,7 @@ export function StageMotionAudio({
           onClick={onNextStage}
           className="inline-flex items-center gap-2 rounded-lg bg-[#D63A2A] px-4 py-2 text-sm font-medium text-white hover:bg-[#B92E20] whitespace-nowrap shrink-0 cursor-pointer"
         >
-          Open Screening Room
+          Next: Screening &amp; Mix
           <ArrowRight className="h-4 w-4" />
         </button>
       </div>
@@ -213,54 +522,40 @@ export function StageMotionAudio({
       <section className="rounded-2xl border border-[#E4E1DA] bg-white p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-2">
-            <label htmlFor="voice-persona" className="text-xs font-medium text-[#57534E]">
-              Narrator Voice
-            </label>
-            <select
-              id="voice-persona"
-              value={project.voiceName}
-              onChange={(e) =>
-                onUpdateProject((prev) => ({
-                  ...prev,
-                  voiceName: e.target.value as VoiceName,
-                  updatedAt: Date.now(),
-                }))
-              }
-              className="rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs font-medium text-[#18181B]"
-            >
-              {VOICE_OPTIONS.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center gap-2">
             <span className="text-xs font-medium text-[#57534E]">AI Clip Length</span>
             <div className="inline-flex rounded-lg bg-[#F2F0EB] p-0.5">
-              {(['5s', '8s'] as const).map((dur) => (
+              {DURATION_MODE_OPTIONS.map((opt) => (
                 <button
-                  key={dur}
+                  key={opt.id}
                   type="button"
                   onClick={() =>
                     onUpdateProject((prev) => ({
                       ...prev,
-                      videoClipDuration: dur,
+                      videoClipDuration: opt.id,
                       updatedAt: Date.now(),
                     }))
                   }
-                  className={`rounded-md px-2.5 py-1 font-mono text-xs tabular-nums cursor-pointer ${
-                    project.videoClipDuration === dur
+                  className={`rounded-md px-2.5 py-1 font-mono text-xs tabular-nums whitespace-nowrap shrink-0 cursor-pointer ${
+                    durationMode === opt.id
                       ? 'bg-white text-[#18181B] shadow-xs'
-                      : 'text-[#57534E]'
+                      : 'text-[#57534E] hover:text-[#18181B]'
                   }`}
                 >
-                  {dur}
+                  {opt.label}
                 </button>
               ))}
             </div>
           </div>
+
+          {voicesReady < project.scenes.length && (
+            <button
+              type="button"
+              onClick={onGoToStory}
+              className="text-xs text-[#57534E] underline hover:text-[#18181B] cursor-pointer"
+            >
+              {project.scenes.length - voicesReady} voiceover(s) not recorded yet (Stage 1)
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -274,25 +569,15 @@ export function StageMotionAudio({
               Stop Queue
             </button>
           ) : (
-            <>
-              <button
-                type="button"
-                onClick={handleBatchVoices}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E1DA] bg-white px-3.5 py-2 text-xs font-medium text-[#18181B] hover:bg-[#F2F0EB] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Mic className="h-3.5 w-3.5" />
-                Generate All Voiceovers
-              </button>
-              <button
-                type="button"
-                disabled={keyframesReady === 0}
-                onClick={handleBatchVideos}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#D63A2A] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Film className="h-3.5 w-3.5" />
-                Render Missing AI Videos
-              </button>
-            </>
+            <button
+              type="button"
+              disabled={!anyMissingVideos}
+              onClick={handleBatchVideos}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-4 py-2 text-xs font-medium text-white hover:bg-[#D63A2A] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Film className="h-3.5 w-3.5" />
+              Render Missing AI Videos ({project.scenes.filter((s) => !s.videoClipUrl).length})
+            </button>
           )}
         </div>
       </section>
@@ -302,6 +587,29 @@ export function StageMotionAudio({
         {project.scenes.map((scene) => {
           const isRenderingVideo = scene.videoStatus === 'generating';
           const isRenderingVoice = scene.narrationStatus === 'generating';
+          const isRenderingKeyframe = scene.keyframeStatus === 'generating';
+          const statusNote = sceneStatusNotes[scene.id];
+          const isSceneBusy = isRenderingVideo || isRenderingKeyframe || Boolean(statusNote);
+          const targetDurationSec = computeTargetVideoDurationSec(
+            scene,
+            durationMode,
+            project.language
+          );
+          const voiceExceedsShotLimit = Boolean(
+            scene.narrationDurationSec && scene.narrationDurationSec > MAX_SINGLE_SHOT_VOICE_SEC
+          );
+          const clipShorterThanVoice = Boolean(
+            scene.videoClipUrl &&
+              scene.videoDurationSec &&
+              scene.narrationDurationSec &&
+              scene.narrationDurationSec <= MAX_SINGLE_SHOT_VOICE_SEC &&
+              scene.videoDurationSec < Math.ceil(scene.narrationDurationSec)
+          );
+          const clipScriptOutdated = Boolean(
+            scene.videoClipUrl &&
+              scene.videoRenderedNarrationText !== undefined &&
+              scene.videoRenderedNarrationText !== scene.narrationText
+          );
 
           return (
             <article
@@ -315,7 +623,6 @@ export function StageMotionAudio({
                     <video
                       src={scene.videoClipUrl}
                       controls
-                      loop
                       playsInline
                       className="h-full w-full object-cover"
                     />
@@ -328,18 +635,21 @@ export function StageMotionAudio({
                     />
                   ) : (
                     <p className="px-6 text-center text-xs text-[#57534E]">
-                      Generate keyframe in Stage 3 to enable AI video animation.
+                      Keyframe will be illustrated automatically when rendering this beat.
                     </p>
                   )}
 
-                  {isRenderingVideo && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white/85 backdrop-blur-xs px-4 text-center">
+                  {isSceneBusy && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white/88 backdrop-blur-xs px-4 text-center">
                       <Loader2 className="h-6 w-6 animate-spin text-[#D63A2A]" />
                       <p className="text-xs font-medium text-[#18181B]">
-                        Rendering AI cutout animation ({project.videoClipDuration})...
+                        {statusNote ||
+                          (isRenderingKeyframe
+                            ? 'Illustrating collage keyframe...'
+                            : `Rendering ${targetDurationSec}s AI cutout animation...`)}
                       </p>
                       <p className="text-[11px] text-[#57534E]">
-                        Video generation typically takes 40–90 seconds per scene.
+                        Audio-first single-shot pipeline (3–15s per beat).
                       </p>
                     </div>
                   )}
@@ -370,15 +680,30 @@ export function StageMotionAudio({
 
                   <button
                     type="button"
-                    disabled={isRenderingVideo || !scene.keyframeImage || anyBatchRunning}
+                    disabled={isSceneBusy || isRenderingVoice || anyBatchRunning}
                     onClick={() => renderVideoForScene(scene)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#D63A2A] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Film className="h-3.5 w-3.5" />
-                    {scene.videoClipUrl ? 'Re-render AI Clip' : 'Render AI Video'}
+                    {voiceExceedsShotLimit
+                      ? 'Auto-Split & Render'
+                      : scene.videoClipUrl
+                        ? `Re-render ${targetDurationSec}s Clip`
+                        : `Render ${targetDurationSec}s Video`}
                   </button>
                 </div>
 
+                {(clipShorterThanVoice || clipScriptOutdated) && (
+                  <p className="text-[11px] font-medium text-[#D63A2A]">
+                    {clipShorterThanVoice
+                      ? `AI clip (${scene.videoDurationSec}s) is shorter than voiceover (${scene.narrationDurationSec?.toFixed(1)}s) — re-render for ${targetDurationSec}s to prevent end-frame hold.`
+                      : 'Voiceover script changed since this AI clip was rendered — re-render to match narration.'}
+                  </p>
+                )}
+
+                {scene.keyframeError && (
+                  <p className="text-xs text-[#D63A2A]">{scene.keyframeError}</p>
+                )}
                 {scene.videoError && <p className="text-xs text-[#D63A2A]">{scene.videoError}</p>}
               </div>
 
@@ -388,7 +713,7 @@ export function StageMotionAudio({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="font-mono text-xs text-[#D63A2A] tabular-nums">
-                        0{scene.index}
+                        {String(scene.index).padStart(2, '0')}
                       </span>
                       <h3 className="font-display text-lg font-semibold text-[#18181B] truncate">
                         {scene.title}
@@ -396,22 +721,30 @@ export function StageMotionAudio({
                     </div>
                     <span className="font-mono text-xs text-[#57534E] tabular-nums shrink-0">
                       {scene.narrationDurationSec
-                        ? `${scene.narrationDurationSec.toFixed(1)}s audio`
+                        ? `${scene.narrationDurationSec.toFixed(1)}s voice`
                         : `${scene.durationSec}s target`}
+                      {scene.videoDurationSec
+                        ? ` · ${scene.videoDurationSec}s AI clip`
+                        : ` · ${targetDurationSec}s shot`}
                     </span>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-medium text-[#57534E]">
-                      Cutout Motion Prompt (for Omni Flash AI Video)
-                    </label>
-                    <input
-                      type="text"
-                      value={scene.motionPrompt}
-                      onChange={(e) => updateScene(scene.id, { motionPrompt: e.target.value })}
-                      className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
-                    />
-                  </div>
+                  {voiceExceedsShotLimit && !isSceneBusy && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-xs text-[#18181B]">
+                      <span>
+                        Voiceover ({scene.narrationDurationSec?.toFixed(1)}s) is over 15s. Rendering will automatically split it into &le;15s beats and generate each illustration &amp; animation.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={anyBatchRunning}
+                        onClick={() => renderVideoForScene(scene)}
+                        className="inline-flex items-center gap-1 rounded-md bg-[#18181B] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#D63A2A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Scissors className="h-3 w-3" />
+                        Auto-Split, Illustrate &amp; Animate
+                      </button>
+                    </div>
+                  )}
 
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
@@ -433,6 +766,18 @@ export function StageMotionAudio({
                       className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
                     />
                   </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-medium text-[#57534E]">
+                      Cutout Motion Prompt (passed to Omni Flash alongside the voiceover script above)
+                    </label>
+                    <input
+                      type="text"
+                      value={scene.motionPrompt}
+                      onChange={(e) => updateScene(scene.id, { motionPrompt: e.target.value })}
+                      className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 {/* Audio track controls */}
@@ -442,14 +787,14 @@ export function StageMotionAudio({
                       <audio controls src={scene.narrationAudio} className="h-9 w-full" />
                     ) : (
                       <span className="text-xs text-[#57534E]">
-                        No voiceover recorded yet for this beat.
+                        Record voiceover first (or Auto mode will record it before rendering video).
                       </span>
                     )}
                   </div>
 
                   <button
                     type="button"
-                    disabled={isRenderingVoice || !scene.narrationText.trim() || anyBatchRunning}
+                    disabled={isRenderingVoice || isSceneBusy || !scene.narrationText.trim() || anyBatchRunning}
                     onClick={() => generateVoiceForScene(scene)}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E1DA] bg-white px-3.5 py-2 text-xs font-medium text-[#18181B] hover:bg-[#F2F0EB] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
@@ -469,105 +814,6 @@ export function StageMotionAudio({
             </article>
           );
         })}
-      </section>
-
-      {/* Acoustic Storybook Soundtrack (Lyria) */}
-      <section className="rounded-2xl border border-[#E4E1DA] bg-white p-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="font-display text-xl font-semibold text-[#18181B]">
-              Acoustic Storybook Soundtrack
-            </h2>
-            <p className="text-xs text-[#57534E]">
-              Compose a gentle 30-second loopable acoustic chamber track via Lyria. Automatically ducks beneath narration during Screening and Export.
-            </p>
-          </div>
-          {project.musicAudio && (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#2B7A4B]">
-              <Check className="h-3.5 w-3.5" />
-              Score ready
-            </span>
-          )}
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="music-prompt" className="block text-xs font-medium text-[#57534E]">
-            Instrumentation & Mood Prompt
-          </label>
-          <textarea
-            id="music-prompt"
-            rows={2}
-            value={project.musicPrompt}
-            onChange={(e) =>
-              onUpdateProject((prev) => ({
-                ...prev,
-                musicPrompt: e.target.value,
-                updatedAt: Date.now(),
-              }))
-            }
-            className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-[#E4E1DA]">
-          <div className="flex flex-wrap items-center gap-5 flex-1">
-            {project.musicAudio ? (
-              <audio controls loop src={project.musicAudio} className="h-9 w-full max-w-sm" />
-            ) : (
-              <span className="inline-flex items-center gap-2 text-xs text-[#57534E]">
-                <Music className="h-4 w-4" />
-                No soundtrack composed yet
-              </span>
-            )}
-
-            <label className="flex items-center gap-2.5 text-xs text-[#57534E]">
-              <Volume2 className="h-4 w-4" />
-              <span>Music level</span>
-              <input
-                type="range"
-                min={0.05}
-                max={0.65}
-                step={0.05}
-                value={project.musicVolume}
-                onChange={(e) =>
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    musicVolume: Number(e.target.value),
-                    updatedAt: Date.now(),
-                  }))
-                }
-                className="w-24 accent-[#D63A2A] cursor-pointer"
-              />
-              <span className="font-mono tabular-nums w-8">
-                {Math.round(project.musicVolume * 100)}%
-              </span>
-            </label>
-          </div>
-
-          <button
-            type="button"
-            disabled={project.musicStatus === 'generating' || !project.musicPrompt.trim()}
-            onClick={handleGenerateMusic}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#D63A2A] px-4 py-2 text-xs font-medium text-white hover:bg-[#B92E20] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {project.musicStatus === 'generating' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            {project.musicStatus === 'generating'
-              ? 'Composing Score...'
-              : project.musicAudio
-                ? 'Re-compose Soundtrack'
-                : 'Compose Acoustic Soundtrack'}
-          </button>
-        </div>
-
-        {project.musicError && (
-          <div className="rounded-lg border border-[#D63A2A]/30 bg-[#D63A2A]/5 px-4 py-3 text-xs text-[#D63A2A]">
-            {project.musicError}
-          </div>
-        )}
       </section>
     </div>
   );

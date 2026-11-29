@@ -22,6 +22,7 @@ import {
   requestSceneVideo,
   requestSplitBeat,
 } from '../utils/apiClient';
+import { normalizeSceneMusicMood } from '../utils/musicMoods';
 
 interface StageMotionAudioProps {
   project: StoryProject;
@@ -30,7 +31,7 @@ interface StageMotionAudioProps {
   onNextStage: () => void;
 }
 
-const MAX_SINGLE_SHOT_VOICE_SEC = 14.0;
+const MAX_SINGLE_SHOT_VOICE_SEC = 13.8;
 
 const DURATION_MODE_OPTIONS: Array<{ id: VideoDurationMode; label: string }> = [
   { id: 'auto', label: 'Auto (Match Voice)' },
@@ -82,41 +83,89 @@ export function StageMotionAudio({
     if (scene.keyframeImage) return scene.keyframeImage;
     updateScene(scene.id, { keyframeStatus: 'generating', keyframeError: undefined });
     setSceneNote(scene.id, 'Illustrating collage keyframe...');
+    const characters = project.characters ?? [];
+    const hasCast = characters.length > 0;
     const canUsePilotCoverFallback = Boolean(
       project.isPilot && !project.groundingTrace && project.coverImage
     );
     const effectiveReference =
       project.referenceSheetImage || (canUsePilotCoverFallback ? project.coverImage : undefined);
 
+    const taggedIds = Array.isArray(scene.characterIds) ? scene.characterIds : [];
     let prevKf = previousKeyframeOverride;
-    if (!prevKf && scene.referenceMode !== 'style-only') {
+    if (!prevKf) {
       const idx = project.scenes.findIndex((s) => s.id === scene.id);
-      for (let i = idx - 1; i >= 0; i--) {
-        const candidate = project.scenes[i];
+      if (hasCast) {
+        if (taggedIds.length > 0) {
+          const targetSet = new Set(taggedIds);
+          for (let i = idx - 1; i >= 0; i--) {
+            const candidate = project.scenes[i];
+            if (!candidate.keyframeImage) continue;
+            const cIds = Array.isArray(candidate.characterIds) ? candidate.characterIds : [];
+            if (cIds.some((id) => targetSet.has(id))) {
+              prevKf = candidate.keyframeImage;
+              break;
+            }
+          }
+        }
+      } else if (scene.referenceMode === 'style-only') {
+        const immediatePrev = idx > 0 ? project.scenes[idx - 1] : undefined;
         if (
-          candidate.keyframeImage &&
-          candidate.referenceMode !== 'style-only' &&
-          candidate.lastResolvedReferenceMode !== 'style-only'
+          immediatePrev?.keyframeImage &&
+          (immediatePrev.referenceMode === 'style-only' ||
+            immediatePrev.lastResolvedReferenceMode === 'style-only')
         ) {
-          prevKf = candidate.keyframeImage;
-          break;
+          prevKf = immediatePrev.keyframeImage;
+        }
+      } else {
+        for (let i = idx - 1; i >= 0; i--) {
+          const candidate = project.scenes[i];
+          if (
+            candidate.keyframeImage &&
+            candidate.referenceMode !== 'style-only' &&
+            candidate.lastResolvedReferenceMode !== 'style-only'
+          ) {
+            prevKf = candidate.keyframeImage;
+            break;
+          }
         }
       }
     }
 
     try {
       const kfResult = await requestSceneKeyframe(
-        {
-          storyTitle: project.title,
-          sceneTitle: scene.title,
-          visualPrompt: scene.visualPrompt,
-          backgroundTone: scene.backgroundTone,
-          styleProfile: project.styleProfile,
-          imageQuality: project.imageQuality,
-          referenceSheetImage: scene.referenceMode === 'style-only' ? undefined : effectiveReference,
-          previousKeyframeImage: scene.referenceMode === 'style-only' ? undefined : prevKf,
-          referenceMode: scene.referenceMode || 'auto',
-        },
+        hasCast
+          ? {
+              storyTitle: project.title,
+              sceneTitle: scene.title,
+              visualPrompt: scene.visualPrompt,
+              backgroundTone: scene.backgroundTone,
+              styleProfile: project.styleProfile,
+              imageQuality: project.imageQuality,
+              useCastMode: true,
+              characterReferences: taggedIds
+                .map((id) => characters.find((c) => c.id === id))
+                .filter((c): c is NonNullable<typeof c> => Boolean(c))
+                .map((c) => ({
+                  id: c.id,
+                  name: c.name,
+                  description: c.description,
+                  image: c.referenceSheetImage,
+                })),
+              previousKeyframeImage: prevKf,
+              referenceMode: taggedIds.length > 0 ? 'full' : 'style-only',
+            }
+          : {
+              storyTitle: project.title,
+              sceneTitle: scene.title,
+              visualPrompt: scene.visualPrompt,
+              backgroundTone: scene.backgroundTone,
+              styleProfile: project.styleProfile,
+              imageQuality: project.imageQuality,
+              referenceSheetImage: scene.referenceMode === 'style-only' ? undefined : effectiveReference,
+              previousKeyframeImage: prevKf,
+              referenceMode: scene.referenceMode || 'auto',
+            },
         signal
       );
       updateScene(scene.id, {
@@ -157,6 +206,18 @@ export function StageMotionAudio({
       project.language
     );
 
+    const characters = project.characters ?? [];
+    const taggedIds = Array.isArray(scene.characterIds) ? scene.characterIds : [];
+    const characterReferences = taggedIds
+      .map((id) => characters.find((c) => c.id === id))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c))
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        description: c.description,
+        image: c.referenceSheetImage,
+      }));
+
     updateScene(scene.id, { videoStatus: 'generating', videoError: undefined });
     setSceneNote(scene.id, `Rendering ${targetDurationSec}s AI cutout animation...`);
     try {
@@ -169,6 +230,7 @@ export function StageMotionAudio({
           translationText: scene.translationText,
           language: project.language,
           styleProfile: project.styleProfile,
+          characterReferences: characterReferences.length > 0 ? characterReferences : undefined,
           durationSec: targetDurationSec,
         },
         signal
@@ -231,6 +293,12 @@ export function StageMotionAudio({
           storyTitle: project.title,
           language: project.language,
           characterBible: project.styleProfile.characterBible,
+          characters: project.characters?.map((c) => ({
+            id: c.id,
+            name: c.name,
+            role: c.role,
+            description: c.description,
+          })),
           targetParts,
           scene: {
             title: scene.title,
@@ -239,6 +307,8 @@ export function StageMotionAudio({
             visualPrompt: scene.visualPrompt,
             motionPrompt: scene.motionPrompt,
             backgroundTone: scene.backgroundTone,
+            musicMood: scene.musicMood,
+            characterIds: scene.characterIds,
           },
         },
         signal
@@ -266,6 +336,8 @@ export function StageMotionAudio({
           b.backgroundTone === 'moonlit-indigo' || b.backgroundTone === 'warm-dusk'
             ? b.backgroundTone
             : 'daylight-paper',
+        musicMood: normalizeSceneMusicMood(b.musicMood || scene.musicMood),
+        characterIds: Array.isArray(b.characterIds) ? b.characterIds : scene.characterIds,
         referenceMode:
           b.referenceMode === 'full' || b.referenceMode === 'style-only'
             ? b.referenceMode
@@ -315,6 +387,7 @@ export function StageMotionAudio({
             text: subScene.narrationText,
             language: project.language,
             voiceName: project.voiceName,
+            mood: subScene.musicMood,
           },
           signal
         );
@@ -393,6 +466,7 @@ export function StageMotionAudio({
           text: scene.narrationText,
           language: project.language,
           voiceName: project.voiceName,
+          mood: scene.musicMood,
         },
         signal
       );
@@ -623,6 +697,7 @@ export function StageMotionAudio({
                     <video
                       src={scene.videoClipUrl}
                       controls
+                      muted
                       playsInline
                       className="h-full w-full object-cover"
                     />

@@ -31,6 +31,12 @@ You can also click **New Custom Story** to run any English or Chinese story thro
 
 ---
 
+## Publishing Sample Films
+
+Generated videos, voiceovers, and music are stored in browser **IndexedDB** rather than Git history so the repository stays lightweight. To showcase finished stories on GitHub, export via **Stage 05 → Export Story Film (`.webm`)** and attach the video to a **GitHub Release** (or drag it into a GitHub README/PR for native playback outside Git commits).
+
+---
+
 ## Local Development
 
 ### Prerequisites

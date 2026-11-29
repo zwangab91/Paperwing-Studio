@@ -1,6 +1,22 @@
-import { ArrowRight, Check, Expand, Image as ImageIcon, Loader2, RefreshCw, Square, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Expand,
+  Image as ImageIcon,
+  Loader2,
+  RefreshCw,
+  Square,
+  Users,
+  X,
+} from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { ImageQualityTier, ReferenceMode, StoryProject, StoryScene } from '../types/studio';
+import type {
+  CharacterProfile,
+  ImageQualityTier,
+  ReferenceMode,
+  StoryProject,
+  StoryScene,
+} from '../types/studio';
 import { requestSceneKeyframe, requestStyleSheet } from '../utils/apiClient';
 
 interface StageKeyframesProps {
@@ -23,13 +39,17 @@ export function StageKeyframes({
   const [lightboxScene, setLightboxScene] = useState<StoryScene | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const characters = project.characters ?? [];
+  const hasCast = characters.length > 0;
+  const readyCastSheets = characters.filter((c) => Boolean(c.referenceSheetImage));
+
   const readyCount = project.scenes.filter((s) => Boolean(s.keyframeImage)).length;
   const voicesReady = project.scenes.filter((s) => Boolean(s.narrationAudio)).length;
   // Never fall back to a pre-grounded pilot cover image once Search Grounding has rewritten the Character Bible
   const canUsePilotCoverFallback = Boolean(
     project.isPilot && !project.groundingTrace && project.coverImage
   );
-  const effectiveReference =
+  const effectiveLegacyReference =
     project.referenceSheetImage || (canUsePilotCoverFallback ? project.coverImage : undefined);
 
   const updateScene = (sceneId: string, patch: Partial<StoryScene>) => {
@@ -40,9 +60,155 @@ export function StageKeyframes({
     }));
   };
 
-  const findPreviousFullKeyframe = (sceneId: string): string | undefined => {
+  const updateCharacterSheet = (charId: string, patch: Partial<CharacterProfile>) => {
+    onUpdateProject((prev) => {
+      const nextChars = (prev.characters ?? []).map((c) =>
+        c.id === charId ? { ...c, ...patch } : c
+      );
+      const firstReady = nextChars.find((c) => c.referenceSheetImage)?.referenceSheetImage;
+      return {
+        ...prev,
+        characters: nextChars,
+        referenceSheetImage: firstReady ?? prev.referenceSheetImage,
+        referenceSheetStatus: firstReady ? 'ready' : prev.referenceSheetStatus,
+        updatedAt: Date.now(),
+      };
+    });
+  };
+
+  const toggleSceneCharacter = (scene: StoryScene, charId: string) => {
+    const current = Array.isArray(scene.characterIds) ? scene.characterIds : [];
+    const nextIds = current.includes(charId)
+      ? current.filter((id) => id !== charId)
+      : [...current, charId];
+    updateScene(scene.id, {
+      characterIds: nextIds,
+      referenceMode: nextIds.length > 0 ? 'full' : 'style-only',
+    });
+  };
+
+  const clearSceneCharacters = (scene: StoryScene) => {
+    updateScene(scene.id, {
+      characterIds: [],
+      referenceMode: 'style-only',
+    });
+  };
+
+  /**
+   * Ensure dedicated Stage 2 reference sheets exist for the requested character IDs.
+   * Returns a Map of charId -> generated or existing sheet imageDataUrl.
+   */
+  const ensureCastSheets = async (
+    neededCharIds: string[],
+    signal?: AbortSignal,
+    existingSheetCache?: Map<string, string>
+  ): Promise<Map<string, string>> => {
+    const sheetMap = new Map<string, string>(existingSheetCache);
+    for (const c of characters) {
+      if (c.referenceSheetImage && !sheetMap.has(c.id)) {
+        sheetMap.set(c.id, c.referenceSheetImage);
+      }
+    }
+
+    let craftAnchor: string | undefined =
+      Array.from(sheetMap.values())[0] ??
+      characters.find((c) => Boolean(c.referenceSheetImage))?.referenceSheetImage;
+
+    const uniqueNeeded = Array.from(new Set(neededCharIds));
+    for (const charId of uniqueNeeded) {
+      if (signal?.aborted) break;
+      if (sheetMap.has(charId)) continue;
+      const char = characters.find((c) => c.id === charId);
+      if (!char) continue;
+
+      setBatchNote(`Locking Stage 2 reference sheet for ${char.name}...`);
+      updateCharacterSheet(char.id, {
+        referenceSheetStatus: 'generating',
+        referenceSheetError: undefined,
+      });
+
+      try {
+        const res = await requestStyleSheet(
+          {
+            title: project.title,
+            styleProfile: project.styleProfile,
+            imageQuality: project.imageQuality,
+            character: {
+              id: char.id,
+              name: char.name,
+              role: char.role,
+              description: char.description,
+            },
+            styleAnchorImage: craftAnchor,
+          },
+          signal
+        );
+        if (signal?.aborted) break;
+        sheetMap.set(char.id, res.imageDataUrl);
+        if (!craftAnchor) craftAnchor = res.imageDataUrl;
+        updateCharacterSheet(char.id, {
+          referenceSheetImage: res.imageDataUrl,
+          referenceSheetStatus: 'ready',
+          referenceSheetError: undefined,
+        });
+      } catch (err) {
+        if (signal?.aborted) break;
+        updateCharacterSheet(char.id, {
+          referenceSheetStatus: 'error',
+          referenceSheetError:
+            err instanceof Error ? err.message : `Failed to generate sheet for ${char.name}.`,
+        });
+      }
+    }
+    return sheetMap;
+  };
+
+  /**
+   * In cast mode: find the most recent earlier scene sharing at least one tagged character ID
+   * (skipping intervening cutaways, scenery scenes, or scenes with completely different characters).
+   */
+  const findPreviousSharedCastKeyframe = (
+    sceneId: string,
+    taggedIds: string[],
+    generatedKeyframesBySceneId?: Map<string, string>
+  ): string | undefined => {
+    if (taggedIds.length === 0) return undefined;
     const idx = project.scenes.findIndex((s) => s.id === sceneId);
     if (idx <= 0) return undefined;
+    const targetSet = new Set(taggedIds);
+
+    for (let i = idx - 1; i >= 0; i--) {
+      const candidate = project.scenes[i];
+      const candidateImg = generatedKeyframesBySceneId?.get(candidate.id) ?? candidate.keyframeImage;
+      if (!candidateImg) continue;
+      const candidateIds = Array.isArray(candidate.characterIds) ? candidate.characterIds : [];
+      if (candidateIds.some((id) => targetSet.has(id))) {
+        return candidateImg;
+      }
+    }
+    return undefined;
+  };
+
+  /** Legacy fallback lookup for projects without structured characters[] */
+  const findPreviousLegacyMatchingKeyframe = (
+    sceneId: string,
+    targetMode: ReferenceMode
+  ): string | undefined => {
+    const idx = project.scenes.findIndex((s) => s.id === sceneId);
+    if (idx <= 0) return undefined;
+
+    if (targetMode === 'style-only') {
+      const immediatePrev = project.scenes[idx - 1];
+      if (
+        immediatePrev?.keyframeImage &&
+        (immediatePrev.referenceMode === 'style-only' ||
+          immediatePrev.lastResolvedReferenceMode === 'style-only')
+      ) {
+        return immediatePrev.keyframeImage;
+      }
+      return undefined;
+    }
+
     for (let i = idx - 1; i >= 0; i--) {
       const prevScene = project.scenes[i];
       if (
@@ -60,22 +226,85 @@ export function StageKeyframes({
     scene: StoryScene,
     signal?: AbortSignal,
     overrides?: {
+      castSheetMap?: Map<string, string>;
+      generatedKeyframesBySceneId?: Map<string, string>;
       referenceSheetImage?: string;
       previousKeyframeImage?: string;
     }
   ): Promise<{ imageDataUrl: string; resolvedReferenceMode: 'full' | 'style-only' } | null> => {
-    const activeReferenceMode: ReferenceMode =
-      scene.referenceMode === 'style-only' || scene.referenceMode === 'full'
-        ? scene.referenceMode
-        : 'auto';
-    const refImage = overrides?.referenceSheetImage ?? effectiveReference;
-    const prevKf =
-      activeReferenceMode === 'style-only'
-        ? undefined
-        : overrides?.previousKeyframeImage ?? findPreviousFullKeyframe(scene.id);
-
     updateScene(scene.id, { keyframeStatus: 'generating', keyframeError: undefined });
+
     try {
+      if (hasCast) {
+        const taggedIds = Array.isArray(scene.characterIds) ? scene.characterIds : [];
+        let sheetMap = overrides?.castSheetMap;
+        if (!sheetMap && taggedIds.length > 0) {
+          sheetMap = await ensureCastSheets(taggedIds, signal);
+          setBatchNote(null);
+          if (signal?.aborted) {
+            updateScene(scene.id, { keyframeStatus: scene.keyframeImage ? 'ready' : 'idle' });
+            return null;
+          }
+        }
+
+        const characterReferences = taggedIds
+          .map((id) => characters.find((c) => c.id === id))
+          .filter((c): c is CharacterProfile => Boolean(c))
+          .map((c) => ({
+            id: c.id,
+            name: c.name,
+            description: c.description,
+            image: sheetMap?.get(c.id) ?? c.referenceSheetImage,
+          }));
+
+        const prevKf =
+          overrides?.previousKeyframeImage !== undefined
+            ? overrides.previousKeyframeImage
+            : findPreviousSharedCastKeyframe(
+                scene.id,
+                taggedIds,
+                overrides?.generatedKeyframesBySceneId
+              );
+
+        const result = await requestSceneKeyframe(
+          {
+            storyTitle: project.title,
+            sceneTitle: scene.title,
+            visualPrompt: scene.visualPrompt,
+            backgroundTone: scene.backgroundTone,
+            styleProfile: project.styleProfile,
+            imageQuality: project.imageQuality,
+            useCastMode: true,
+            characterReferences,
+            previousKeyframeImage: prevKf,
+            referenceMode: taggedIds.length > 0 ? 'full' : 'style-only',
+          },
+          signal
+        );
+
+        updateScene(scene.id, {
+          keyframeImage: result.imageDataUrl,
+          lastResolvedReferenceMode: result.resolvedReferenceMode,
+          keyframeStatus: 'ready',
+          keyframeError: undefined,
+        });
+        return {
+          imageDataUrl: result.imageDataUrl,
+          resolvedReferenceMode: result.resolvedReferenceMode,
+        };
+      }
+
+      // Legacy single-sheet fallback
+      const activeReferenceMode: ReferenceMode =
+        scene.referenceMode === 'style-only' || scene.referenceMode === 'full'
+          ? scene.referenceMode
+          : 'auto';
+      const refImage = overrides?.referenceSheetImage ?? effectiveLegacyReference;
+      const prevKf =
+        overrides?.previousKeyframeImage !== undefined
+          ? overrides.previousKeyframeImage
+          : findPreviousLegacyMatchingKeyframe(scene.id, activeReferenceMode);
+
       const result = await requestSceneKeyframe(
         {
           storyTitle: project.title,
@@ -123,8 +352,39 @@ export function StageKeyframes({
     setIsBatchRunning(true);
 
     try {
-      // Auto-generate the Stage 2 Character Reference Sheet first if missing so all scenes share a locked visual identity
-      let activeRefSheet = effectiveReference;
+      if (hasCast) {
+        // 1. Auto-generate any missing Stage 2 cast sheets required by the target scenes
+        const neededIds = targets.flatMap((s) => (Array.isArray(s.characterIds) ? s.characterIds : []));
+        const castSheetMap = await ensureCastSheets(neededIds, controller.signal);
+        setBatchNote(null);
+        if (controller.signal.aborted) return;
+
+        // 2. Generate scenes sequentially while tracking each rendered keyframe for shared-cast lookup
+        const generatedKeyframesBySceneId = new Map<string, string>();
+        for (const s of project.scenes) {
+          if (s.keyframeImage && onlyMissing) {
+            generatedKeyframesBySceneId.set(s.id, s.keyframeImage);
+          }
+        }
+
+        for (const scene of project.scenes) {
+          if (controller.signal.aborted) break;
+          const shouldGenerate = !onlyMissing || !scene.keyframeImage;
+          if (!shouldGenerate) continue;
+
+          const res = await generateSingleKeyframe(scene, controller.signal, {
+            castSheetMap,
+            generatedKeyframesBySceneId,
+          });
+          if (res) {
+            generatedKeyframesBySceneId.set(scene.id, res.imageDataUrl);
+          }
+        }
+        return;
+      }
+
+      // Legacy single-sheet batch flow
+      let activeRefSheet = effectiveLegacyReference;
       if (!activeRefSheet) {
         setBatchNote('Locking Stage 2 Character Reference Sheet before drawing scenes...');
         onUpdateProject((prev) => ({
@@ -163,31 +423,45 @@ export function StageKeyframes({
         }
       }
 
-      // Track the most recent 'full' scene keyframe sequentially across the batch for tight visual continuity
       let lastFullKeyframe: string | undefined;
-      if (onlyMissing && targets.length > 0) {
-        lastFullKeyframe = findPreviousFullKeyframe(targets[0].id);
-      }
+      let lastContiguousStyleOnlyKeyframe: string | undefined;
 
       for (const scene of project.scenes) {
         if (controller.signal.aborted) break;
+        const sceneMode: ReferenceMode =
+          scene.referenceMode === 'style-only' || scene.referenceMode === 'full'
+            ? scene.referenceMode
+            : 'auto';
         const shouldGenerate = !onlyMissing || !scene.keyframeImage;
+
         if (!shouldGenerate) {
-          if (
-            scene.keyframeImage &&
-            scene.referenceMode !== 'style-only' &&
-            scene.lastResolvedReferenceMode !== 'style-only'
-          ) {
-            lastFullKeyframe = scene.keyframeImage;
+          if (scene.keyframeImage) {
+            const isSceneStyleOnly =
+              sceneMode === 'style-only' || scene.lastResolvedReferenceMode === 'style-only';
+            if (isSceneStyleOnly) {
+              lastContiguousStyleOnlyKeyframe = scene.keyframeImage;
+            } else {
+              lastFullKeyframe = scene.keyframeImage;
+              lastContiguousStyleOnlyKeyframe = undefined;
+            }
           }
           continue;
         }
+
+        const prevKfForScene =
+          sceneMode === 'style-only' ? lastContiguousStyleOnlyKeyframe : lastFullKeyframe;
+
         const res = await generateSingleKeyframe(scene, controller.signal, {
           referenceSheetImage: activeRefSheet,
-          previousKeyframeImage: lastFullKeyframe,
+          previousKeyframeImage: prevKfForScene,
         });
-        if (res && res.resolvedReferenceMode === 'full') {
-          lastFullKeyframe = res.imageDataUrl;
+        if (res) {
+          if (res.resolvedReferenceMode === 'style-only') {
+            lastContiguousStyleOnlyKeyframe = res.imageDataUrl;
+          } else {
+            lastFullKeyframe = res.imageDataUrl;
+            lastContiguousStyleOnlyKeyframe = undefined;
+          }
         }
       }
     } finally {
@@ -243,9 +517,32 @@ export function StageKeyframes({
       {/* Continuity Bar & Batch Actions */}
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E4E1DA] bg-white px-5 py-4">
         <div className="flex items-center gap-4 min-w-0">
-          {effectiveReference ? (
+          {hasCast ? (
+            <div className="flex items-center -space-x-2 shrink-0">
+              {characters.slice(0, 3).map((char) =>
+                char.referenceSheetImage ? (
+                  <img
+                    key={char.id}
+                    src={char.referenceSheetImage}
+                    alt={`${char.name} sheet`}
+                    title={char.name}
+                    referrerPolicy="no-referrer"
+                    className="h-12 w-20 rounded-md border-2 border-white shadow-xs object-cover"
+                  />
+                ) : (
+                  <div
+                    key={char.id}
+                    title={`${char.name} (sheet pending)`}
+                    className="flex h-12 w-20 items-center justify-center rounded-md border border-dashed border-[#E4E1DA] bg-[#FAFAF8] text-[#57534E]"
+                  >
+                    <Users className="h-4 w-4" />
+                  </div>
+                )
+              )}
+            </div>
+          ) : effectiveLegacyReference ? (
             <img
-              src={effectiveReference}
+              src={effectiveLegacyReference}
               alt="Active collage style anchor"
               referrerPolicy="no-referrer"
               className="h-12 w-20 rounded-md border border-[#E4E1DA] object-cover shrink-0"
@@ -260,26 +557,38 @@ export function StageKeyframes({
             <p className="text-sm font-medium text-[#18181B]">
               {batchNote
                 ? batchNote
-                : project.referenceSheetImage
-                  ? 'Anchored to Stage 2 Character Sheet + Previous Scene Continuity'
-                  : canUsePilotCoverFallback
-                    ? 'Anchored to Pilot Collage Reference Artwork'
-                    : 'Character Sheet Will Auto-Generate Before Drawing'}
+                : hasCast
+                  ? `Per-Character Cast Lock (${readyCastSheets.length}/${characters.length} sheets ready)`
+                  : project.referenceSheetImage
+                    ? 'Anchored to Stage 2 Character Sheet + Previous Scene Continuity'
+                    : canUsePilotCoverFallback
+                      ? 'Anchored to Pilot Collage Reference Artwork'
+                      : 'Character Sheet Will Auto-Generate Before Drawing'}
             </p>
             <p className="text-xs text-[#57534E]">
-              {project.referenceSheetImage ? (
-                'Each character scene locks onto the Stage 2 Character Sheet and the previous scene frame to preserve exact face, age, clothing, and companions.'
-              ) : (
+              {hasCast ? (
                 <>
-                  Batch generation automatically creates a Stage 2 character sheet first, or{' '}
+                  Each scene automatically attaches only its tagged character sheet(s) plus the most recent scene sharing that character.{' '}
                   <button
                     type="button"
                     onClick={onGoToStyle}
                     className="underline hover:text-[#18181B] cursor-pointer"
                   >
-                    customize it in Stage 2
+                    Edit cast sheets in Stage 2
+                  </button>
+                  .
+                </>
+              ) : (
+                <>
+                  For multi-character or transformation stories,{' '}
+                  <button
+                    type="button"
+                    onClick={onGoToStyle}
+                    className="underline text-[#18181B] hover:text-[#D63A2A] cursor-pointer"
+                  >
+                    detect per-character cast sheets in Stage 2
                   </button>{' '}
-                  beforehand.
+                  so each character gets their own locked reference sheet.
                 </>
               )}
             </p>
@@ -350,6 +659,11 @@ export function StageKeyframes({
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {project.scenes.map((scene) => {
           const isWorking = scene.keyframeStatus === 'generating';
+          const sceneCharIds = Array.isArray(scene.characterIds) ? scene.characterIds : [];
+          const taggedCharacters = sceneCharIds
+            .map((id) => characters.find((c) => c.id === id))
+            .filter((c): c is CharacterProfile => Boolean(c));
+
           return (
             <article
               key={scene.id}
@@ -377,7 +691,7 @@ export function StageKeyframes({
                 ) : (
                   <div className="px-8 text-center space-y-1.5">
                     <p className="font-mono text-xs text-[#57534E] tabular-nums">
-                      Plate 0{scene.index} · 16:9
+                      Plate {String(scene.index).padStart(2, '0')} · 16:9
                     </p>
                     <p className="font-display text-lg font-medium text-[#18181B]">
                       {scene.title}
@@ -404,7 +718,7 @@ export function StageKeyframes({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="font-mono text-xs text-[#D63A2A] tabular-nums">
-                        0{scene.index}
+                        {String(scene.index).padStart(2, '0')}
                       </span>
                       <h3 className="font-display text-base font-semibold text-[#18181B] truncate">
                         {scene.title}
@@ -433,53 +747,99 @@ export function StageKeyframes({
                     />
                   </div>
 
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-[#57534E]">
-                        Reference Mode
-                      </span>
-                      <div className="inline-flex rounded-lg bg-[#F2F0EB] p-0.5">
-                        {(
-                          [
-                            { id: 'auto', label: 'Auto' },
-                            { id: 'full', label: 'Style & Characters' },
-                            { id: 'style-only', label: 'Paper Texture Only' },
-                          ] as Array<{ id: ReferenceMode; label: string }>
-                        ).map((opt) => {
-                          const currentMode: ReferenceMode =
-                            scene.referenceMode === 'style-only' || scene.referenceMode === 'full'
-                              ? scene.referenceMode
-                              : 'auto';
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              disabled={isWorking || isBatchRunning}
-                              onClick={() => updateScene(scene.id, { referenceMode: opt.id })}
-                              className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
-                                currentMode === opt.id
-                                  ? 'bg-white text-[#18181B] shadow-xs'
-                                  : 'text-[#57534E] hover:text-[#18181B]'
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
+                  {hasCast ? (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[#57534E]">
+                          Scene Cast Reference Sheets
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {characters.map((char) => {
+                            const selected = sceneCharIds.includes(char.id);
+                            return (
+                              <button
+                                key={char.id}
+                                type="button"
+                                disabled={isWorking || isBatchRunning}
+                                onClick={() => toggleSceneCharacter(scene, char.id)}
+                                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                                  selected
+                                    ? 'border-[#18181B] bg-[#18181B] text-white'
+                                    : 'border-[#E4E1DA] bg-[#FAFAF8] text-[#57534E] hover:border-[#18181B]/40 hover:text-[#18181B]'
+                                }`}
+                              >
+                                {selected && <Check className="h-3 w-3" />}
+                                {char.name}
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            disabled={isWorking || isBatchRunning}
+                            onClick={() => clearSceneCharacters(scene)}
+                            className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                              sceneCharIds.length === 0
+                                ? 'border-[#18181B] bg-white text-[#18181B]'
+                                : 'border-[#E4E1DA] bg-[#FAFAF8] text-[#57534E] hover:text-[#18181B]'
+                            }`}
+                          >
+                            Scenery Only
+                          </button>
+                        </div>
                       </div>
+                      <p className="text-[11px] text-[#57534E]">
+                        {taggedCharacters.length > 0
+                          ? `Locks onto ${taggedCharacters.map((c) => c.name).join(' & ')} Stage 2 sheet${
+                              taggedCharacters.length > 1 ? 's' : ''
+                            } (omits untagged cast).`
+                          : 'Scenery only — uses paper texture & palette without attaching any character sheets.'}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-[#57534E]">
-                      {scene.referenceMode === 'style-only'
-                        ? 'Omits the character reference sheet and bible—keeps painted tissue texture and hex palette only.'
-                        : scene.referenceMode === 'full'
-                          ? 'Forces the character reference sheet and bible as a visual design lookup for this scene.'
-                          : scene.lastResolvedReferenceMode === 'style-only'
-                            ? 'Auto used Paper Texture Only (reference-sheet character not in this scene).'
-                            : scene.lastResolvedReferenceMode === 'full'
-                              ? 'Auto used Style & Characters (matched reference-sheet character in prompt).'
-                              : 'Automatically inspects this prompt against the reference sheet before drawing.'}
-                    </p>
-                  </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[#57534E]">
+                          Reference Mode
+                        </span>
+                        <div className="inline-flex rounded-lg bg-[#F2F0EB] p-0.5">
+                          {(
+                            [
+                              { id: 'auto', label: 'Auto' },
+                              { id: 'full', label: 'Style & Characters' },
+                              { id: 'style-only', label: 'Paper Texture Only' },
+                            ] as Array<{ id: ReferenceMode; label: string }>
+                          ).map((opt) => {
+                            const currentMode: ReferenceMode =
+                              scene.referenceMode === 'style-only' || scene.referenceMode === 'full'
+                                ? scene.referenceMode
+                                : 'auto';
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                disabled={isWorking || isBatchRunning}
+                                onClick={() => updateScene(scene.id, { referenceMode: opt.id })}
+                                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                                  currentMode === opt.id
+                                    ? 'bg-white text-[#18181B] shadow-xs'
+                                    : 'text-[#57534E] hover:text-[#18181B]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-[#57534E]">
+                        {scene.referenceMode === 'style-only'
+                          ? 'Omits the Stage 2 character sheet (chains previous style-only scene).'
+                          : scene.referenceMode === 'full'
+                            ? 'Locks onto the Stage 2 character sheet and previous character scene frame.'
+                            : 'Automatically inspects this prompt against the reference sheet before drawing.'}
+                      </p>
+                    </div>
+                  )}
 
                   {scene.keyframeError && (
                     <p className="text-xs text-[#D63A2A]">{scene.keyframeError}</p>
@@ -529,7 +889,7 @@ export function StageKeyframes({
             <div className="flex items-center justify-between text-white">
               <div>
                 <p className="font-mono text-xs text-white/70 tabular-nums">
-                  Scene 0{lightboxScene.index}
+                  Scene {String(lightboxScene.index).padStart(2, '0')}
                 </p>
                 <h3 className="font-display text-xl font-semibold">{lightboxScene.title}</h3>
               </div>

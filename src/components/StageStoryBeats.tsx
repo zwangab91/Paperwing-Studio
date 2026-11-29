@@ -14,7 +14,14 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { StoryLanguage, StoryProject, StoryScene, VoiceName } from '../types/studio';
+import type {
+  CharacterProfile,
+  SceneMusicMood,
+  StoryLanguage,
+  StoryProject,
+  StoryScene,
+  VoiceName,
+} from '../types/studio';
 import {
   estimateSpeechSeconds,
   measureAudioDuration,
@@ -22,6 +29,7 @@ import {
   requestSplitBeat,
   requestStoryboard,
 } from '../utils/apiClient';
+import { MUSIC_MOOD_META, MUSIC_MOOD_ORDER, normalizeSceneMusicMood } from '../utils/musicMoods';
 
 interface StageStoryBeatsProps {
   project: StoryProject;
@@ -29,7 +37,7 @@ interface StageStoryBeatsProps {
   onNextStage: () => void;
 }
 
-const MAX_SINGLE_SHOT_VOICE_SEC = 14.0;
+const MAX_SINGLE_SHOT_VOICE_SEC = 13.8;
 
 const VOICE_OPTIONS: Array<{ id: VoiceName; label: string }> = [
   { id: 'Kore', label: 'Kore — Warm Storyteller' },
@@ -95,6 +103,8 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           scene.backgroundTone === 'moonlit-indigo' || scene.backgroundTone === 'warm-dusk'
             ? scene.backgroundTone
             : 'daylight-paper',
+        musicMood: normalizeSceneMusicMood(scene.musicMood),
+        characterIds: Array.isArray(scene.characterIds) ? scene.characterIds : undefined,
         referenceMode:
           scene.referenceMode === 'full' || scene.referenceMode === 'style-only'
             ? scene.referenceMode
@@ -115,9 +125,50 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
             (result.groundingSources && result.groundingSources.length > 0) ||
             (result.promptBeforeGrounding && result.promptAfterGrounding)
         );
+        const existingCharById = new Map((prev.characters ?? []).map((c) => [c.id, c]));
+        const nextCharacters: CharacterProfile[] | undefined =
+          Array.isArray(result.characters) && result.characters.length > 0
+            ? result.characters.map((c) => {
+                const prevChar = existingCharById.get(c.id);
+                const sameDesc =
+                  prevChar && prevChar.description.trim() === c.description.trim();
+                return {
+                  id: c.id,
+                  name: c.name,
+                  role: c.role,
+                  description: c.description,
+                  referenceSheetImage: sameDesc ? prevChar.referenceSheetImage : undefined,
+                  referenceSheetStatus:
+                    sameDesc && prevChar.referenceSheetImage ? 'ready' : 'idle',
+                };
+              })
+            : prev.characters;
+
+        const nextMusicCues = result.musicCuePrompts
+          ? {
+              'heroic-warm': {
+                prompt: result.musicCuePrompts.heroicWarm || result.musicPrompt || prev.musicPrompt,
+                audio: prev.musicCues?.['heroic-warm']?.audio,
+                status: prev.musicCues?.['heroic-warm']?.audio ? ('ready' as const) : ('idle' as const),
+              },
+              'somber-tense': {
+                prompt: result.musicCuePrompts.somberTense || prev.musicCues?.['somber-tense']?.prompt || '',
+                audio: prev.musicCues?.['somber-tense']?.audio,
+                status: prev.musicCues?.['somber-tense']?.audio ? ('ready' as const) : ('idle' as const),
+              },
+              'joyful-finale': {
+                prompt: result.musicCuePrompts.joyfulFinale || prev.musicCues?.['joyful-finale']?.prompt || '',
+                audio: prev.musicCues?.['joyful-finale']?.audio,
+                status: prev.musicCues?.['joyful-finale']?.audio ? ('ready' as const) : ('idle' as const),
+              },
+            }
+          : prev.musicCues;
+
         return {
           ...prev,
+          characters: nextCharacters,
           musicPrompt: result.musicPrompt || prev.musicPrompt,
+          musicCues: nextMusicCues,
           groundingSources: result.groundingSources ?? [],
           groundingTrace: hasGroundingTrace
             ? {
@@ -173,6 +224,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         visualPrompt: '',
         motionPrompt: 'Gentle 2D paper-cutout stop-motion animation.',
         backgroundTone: 'daylight-paper',
+        musicMood: 'heroic-warm',
         referenceMode: 'auto',
         durationSec: 6,
         keyframeStatus: 'idle',
@@ -224,6 +276,12 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           storyTitle: project.title,
           language: project.language,
           characterBible: project.styleProfile.characterBible,
+          characters: project.characters?.map((c) => ({
+            id: c.id,
+            name: c.name,
+            role: c.role,
+            description: c.description,
+          })),
           targetParts,
           scene: {
             title: scene.title,
@@ -232,6 +290,8 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
             visualPrompt: scene.visualPrompt,
             motionPrompt: scene.motionPrompt,
             backgroundTone: scene.backgroundTone,
+            musicMood: scene.musicMood,
+            characterIds: scene.characterIds,
           },
         },
         signal
@@ -256,6 +316,8 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           b.backgroundTone === 'moonlit-indigo' || b.backgroundTone === 'warm-dusk'
             ? b.backgroundTone
             : 'daylight-paper',
+        musicMood: normalizeSceneMusicMood(b.musicMood || scene.musicMood),
+        characterIds: Array.isArray(b.characterIds) ? b.characterIds : scene.characterIds,
         referenceMode:
           b.referenceMode === 'full' || b.referenceMode === 'style-only'
             ? b.referenceMode
@@ -309,6 +371,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           text: scene.narrationText,
           language: project.language,
           voiceName: project.voiceName,
+          mood: scene.musicMood,
         },
         signal
       );
@@ -335,7 +398,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         return;
       }
 
-      const lockedShotSec = Math.max(3, Math.min(15, Math.ceil(duration + 0.8)));
+      const lockedShotSec = Math.max(3, Math.min(15, Math.ceil(duration + 1.0)));
       setSceneNote(scene.id, null);
       updateScene(scene.id, {
         narrationAudio: result.audioDataUrl,
@@ -396,6 +459,12 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         storyTitle: project.title,
         language: project.language,
         characterBible: project.styleProfile.characterBible,
+        characters: project.characters?.map((c) => ({
+          id: c.id,
+          name: c.name,
+          role: c.role,
+          description: c.description,
+        })),
         scene: {
           title: scene.title,
           narrationText: scene.narrationText,
@@ -403,6 +472,8 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           visualPrompt: scene.visualPrompt,
           motionPrompt: scene.motionPrompt,
           backgroundTone: scene.backgroundTone,
+          musicMood: scene.musicMood,
+          characterIds: scene.characterIds,
         },
       });
 
@@ -419,6 +490,8 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           b.backgroundTone === 'moonlit-indigo' || b.backgroundTone === 'warm-dusk'
             ? b.backgroundTone
             : 'daylight-paper',
+        musicMood: normalizeSceneMusicMood(b.musicMood || scene.musicMood),
+        characterIds: Array.isArray(b.characterIds) ? b.characterIds : scene.characterIds,
         referenceMode:
           b.referenceMode === 'full' || b.referenceMode === 'style-only'
             ? b.referenceMode
@@ -882,6 +955,23 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
                       <option value="warm-dusk">Warm Dusk Wash</option>
                     </select>
 
+                    <select
+                      value={normalizeSceneMusicMood(scene.musicMood)}
+                      onChange={(e) =>
+                        updateScene(scene.id, {
+                          musicMood: e.target.value as SceneMusicMood,
+                        })
+                      }
+                      aria-label={`Scene ${scene.index} emotional score mood`}
+                      className="rounded-md border border-[#E4E1DA] bg-[#FAFAF8] px-2.5 py-1 text-xs text-[#18181B]"
+                    >
+                      {MUSIC_MOOD_ORDER.map((moodId) => (
+                        <option key={moodId} value={moodId}>
+                          {MUSIC_MOOD_META[moodId].label}
+                        </option>
+                      ))}
+                    </select>
+
                     <label className="inline-flex items-center gap-1.5 font-mono tabular-nums">
                       <input
                         type="number"
@@ -1014,6 +1104,56 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
                     </div>
                   </div>
                 </div>
+
+                {/* Per-Beat Cast Tagging Row (when structured cast exists) */}
+                {project.characters && project.characters.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[#E4E1DA] pt-3">
+                    <span className="text-[11px] font-medium text-[#57534E]">Cast in beat:</span>
+                    {project.characters.map((char) => {
+                      const currentIds = Array.isArray(scene.characterIds) ? scene.characterIds : [];
+                      const isTagged = currentIds.includes(char.id);
+                      return (
+                        <button
+                          key={char.id}
+                          type="button"
+                          onClick={() => {
+                            const nextIds = isTagged
+                              ? currentIds.filter((id) => id !== char.id)
+                              : [...currentIds, char.id];
+                            updateScene(scene.id, {
+                              characterIds: nextIds,
+                              referenceMode: nextIds.length > 0 ? 'full' : 'style-only',
+                            });
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                            isTagged
+                              ? 'border-[#18181B] bg-[#18181B] text-white'
+                              : 'border-[#E4E1DA] bg-[#FAFAF8] text-[#57534E] hover:text-[#18181B]'
+                          }`}
+                        >
+                          {isTagged && <Check className="h-3 w-3" />}
+                          {char.name}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateScene(scene.id, {
+                          characterIds: [],
+                          referenceMode: 'style-only',
+                        })
+                      }
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                        !scene.characterIds || scene.characterIds.length === 0
+                          ? 'border-[#18181B] bg-white text-[#18181B]'
+                          : 'border-[#E4E1DA] bg-[#FAFAF8] text-[#57534E] hover:text-[#18181B]'
+                      }`}
+                    >
+                      Scenery Only
+                    </button>
+                  </div>
+                )}
 
                 {/* Per-Beat Audio-First Voiceover Strip */}
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E4E1DA] pt-3">

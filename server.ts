@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import {
+  extractStoryCast,
   formatGeminiError,
   generateAcousticMusic,
   generateSceneKeyframe,
@@ -52,7 +53,7 @@ async function startServer() {
   // Stage 1 / 4 helper: Split a long beat into shot-sized (<= 15s) beats
   app.post('/api/pipeline/split-beat', async (req, res) => {
     try {
-      const { storyTitle, language, characterBible, targetParts, scene } = req.body ?? {};
+      const { storyTitle, language, characterBible, characters, targetParts, scene } = req.body ?? {};
       if (!scene || !scene.narrationText || typeof scene.narrationText !== 'string') {
         res.status(400).json({ error: 'Beat narration text is required to split a scene.' });
         return;
@@ -61,6 +62,7 @@ async function startServer() {
         storyTitle: String(storyTitle || 'Storybook'),
         language: language === 'zh' ? 'zh' : 'en',
         characterBible: String(characterBible || ''),
+        characters: Array.isArray(characters) ? characters : undefined,
         targetParts: typeof targetParts === 'number' ? targetParts : undefined,
         scene: {
           title: String(scene.title || 'Scene'),
@@ -72,6 +74,11 @@ async function startServer() {
             scene.backgroundTone === 'moonlit-indigo' || scene.backgroundTone === 'warm-dusk'
               ? scene.backgroundTone
               : 'daylight-paper',
+          musicMood:
+            scene.musicMood === 'somber-tense' || scene.musicMood === 'joyful-finale'
+              ? scene.musicMood
+              : 'heroic-warm',
+          characterIds: Array.isArray(scene.characterIds) ? scene.characterIds : undefined,
         },
       });
       res.json(result);
@@ -81,18 +88,23 @@ async function startServer() {
     }
   });
 
-  // Stage 2: Master Eric Carle Character & Swatch Reference Sheet
-  app.post('/api/pipeline/style-sheet', async (req, res) => {
+  // Stage 2 helper: Auto-extract structured Cast List + per-scene characterIds from an existing storyboard
+  app.post('/api/pipeline/extract-cast', async (req, res) => {
     try {
-      const { title, styleProfile, imageQuality } = req.body ?? {};
-      if (!styleProfile) {
-        res.status(400).json({ error: 'Missing style profile.' });
+      const { storyTitle, characterBible, scenes } = req.body ?? {};
+      if (!Array.isArray(scenes) || scenes.length === 0) {
+        res.status(400).json({ error: 'At least one scene is required to extract cast characters.' });
         return;
       }
-      const result = await generateStyleSheet({
-        title: String(title || 'Untitled Story'),
-        styleProfile,
-        imageQuality: imageQuality === 'high' ? 'high' : 'standard',
+      const result = await extractStoryCast({
+        storyTitle: String(storyTitle || 'Storybook'),
+        characterBible: String(characterBible || ''),
+        scenes: scenes.map((s: { id?: string; title?: string; narrationText?: string; visualPrompt?: string }) => ({
+          id: String(s.id || ''),
+          title: String(s.title || ''),
+          narrationText: String(s.narrationText || ''),
+          visualPrompt: String(s.visualPrompt || ''),
+        })),
       });
       res.json(result);
     } catch (error) {
@@ -101,7 +113,37 @@ async function startServer() {
     }
   });
 
-  // Stage 3: Consistent Scene Keyframe
+  // Stage 2: Per-Character or Master Eric Carle Character & Swatch Reference Sheet
+  app.post('/api/pipeline/style-sheet', async (req, res) => {
+    try {
+      const { title, styleProfile, imageQuality, character, styleAnchorImage } = req.body ?? {};
+      if (!styleProfile) {
+        res.status(400).json({ error: 'Missing style profile.' });
+        return;
+      }
+      const result = await generateStyleSheet({
+        title: String(title || 'Untitled Story'),
+        styleProfile,
+        imageQuality: imageQuality === 'high' ? 'high' : 'standard',
+        character:
+          character && typeof character === 'object'
+            ? {
+                id: String(character.id || 'character'),
+                name: String(character.name || 'Character'),
+                role: String(character.role || 'Story character'),
+                description: String(character.description || ''),
+              }
+            : undefined,
+        styleAnchorImage: typeof styleAnchorImage === 'string' ? styleAnchorImage : undefined,
+      });
+      res.json(result);
+    } catch (error) {
+      const formatted = formatGeminiError(error);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // Stage 3: Consistent Scene Keyframe (supports per-character reference sheets + legacy fallback)
   app.post('/api/pipeline/keyframe', async (req, res) => {
     try {
       const {
@@ -111,6 +153,8 @@ async function startServer() {
         backgroundTone,
         styleProfile,
         imageQuality,
+        useCastMode,
+        characterReferences,
         referenceSheetImage,
         previousKeyframeImage,
         referenceMode,
@@ -131,6 +175,17 @@ async function startServer() {
             : 'daylight-paper',
         styleProfile,
         imageQuality: imageQuality === 'high' ? 'high' : 'standard',
+        useCastMode: Boolean(useCastMode),
+        characterReferences: Array.isArray(characterReferences)
+          ? characterReferences.map(
+              (c: { id?: string; name?: string; description?: string; image?: string }) => ({
+                id: String(c.id || ''),
+                name: String(c.name || ''),
+                description: String(c.description || ''),
+                image: typeof c.image === 'string' ? c.image : undefined,
+              })
+            )
+          : undefined,
         referenceSheetImage: typeof referenceSheetImage === 'string' ? referenceSheetImage : undefined,
         previousKeyframeImage:
           typeof previousKeyframeImage === 'string' ? previousKeyframeImage : undefined,
@@ -155,6 +210,7 @@ async function startServer() {
         translationText,
         language,
         styleProfile,
+        characterReferences,
         durationSec,
         duration,
       } = req.body ?? {};
@@ -173,6 +229,16 @@ async function startServer() {
         translationText: typeof translationText === 'string' ? translationText : undefined,
         language: language === 'zh' ? 'zh' : 'en',
         styleProfile,
+        characterReferences: Array.isArray(characterReferences)
+          ? characterReferences.map(
+              (c: { id?: string; name?: string; description?: string; image?: string }) => ({
+                id: String(c.id || ''),
+                name: String(c.name || ''),
+                description: String(c.description || ''),
+                image: typeof c.image === 'string' ? c.image : undefined,
+              })
+            )
+          : undefined,
         durationSec: resolvedDurationSec,
       });
       res.json(result);
@@ -185,7 +251,7 @@ async function startServer() {
   // Stage 4B: Bilingual Voiceover Narration (Gemini 3.8 TTS)
   app.post('/api/pipeline/narration', async (req, res) => {
     try {
-      const { text, language, voiceName } = req.body ?? {};
+      const { text, language, voiceName, mood } = req.body ?? {};
       if (!text || typeof text !== 'string' || !text.trim()) {
         res.status(400).json({ error: 'Narration text is required.' });
         return;
@@ -194,6 +260,10 @@ async function startServer() {
         text: text.trim(),
         language: language === 'zh' ? 'zh' : 'en',
         voiceName: voiceName || 'Kore',
+        mood:
+          mood === 'somber-tense' || mood === 'joyful-finale' || mood === 'heroic-warm'
+            ? mood
+            : undefined,
       });
       res.json(result);
     } catch (error) {
@@ -205,12 +275,18 @@ async function startServer() {
   // Stage 4C: Acoustic Storybook Soundtrack (Lyria Clip)
   app.post('/api/pipeline/music', async (req, res) => {
     try {
-      const { musicPrompt } = req.body ?? {};
+      const { musicPrompt, mood } = req.body ?? {};
       if (!musicPrompt || typeof musicPrompt !== 'string' || !musicPrompt.trim()) {
         res.status(400).json({ error: 'Music prompt is required.' });
         return;
       }
-      const result = await generateAcousticMusic({ musicPrompt: musicPrompt.trim() });
+      const result = await generateAcousticMusic({
+        musicPrompt: musicPrompt.trim(),
+        mood:
+          mood === 'somber-tense' || mood === 'joyful-finale' || mood === 'heroic-warm'
+            ? mood
+            : undefined,
+      });
       res.json(result);
     } catch (error) {
       const formatted = formatGeminiError(error);

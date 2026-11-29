@@ -13,7 +13,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CaptionMode, StoryProject } from '../types/studio';
+import type { CaptionMode, SceneMusicMood, StoryProject } from '../types/studio';
 import { requestAcousticMusic } from '../utils/apiClient';
 import {
   CANVAS_HEIGHT,
@@ -22,13 +22,23 @@ import {
   END_CARD_CROSSFADE_SEC,
   END_CARD_DURATION_SEC,
   NARRATION_PREROLL_SEC,
+  TITLE_CARD_DURATION_SEC,
   drawEndCardFrame,
   drawStoryFrame,
+  drawTitleCardFrame,
   exportStoryFilmWebm,
   getEffectiveSceneDuration,
   loadImageElement,
   loadVideoElement,
 } from '../utils/cinemaEngine';
+import {
+  MUSIC_MOOD_META,
+  countReadyActiveMoodCues,
+  getActiveProjectMoods,
+  getMoodCueTrack,
+  getSceneMusicMood,
+  resolveAudioForMood,
+} from '../utils/musicMoods';
 
 interface StageScreeningRoomProps {
   project: StoryProject;
@@ -63,9 +73,21 @@ export function StageScreeningRoom({
 }: StageScreeningRoomProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const narrationAudioRef = useRef<HTMLAudioElement | null>(null);
-  const musicAudioRef = useRef<HTMLAudioElement | null>(null);
+  const musicPoolRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const musicTargetRef = useRef<{
+    isPlaying: boolean;
+    isMuted: boolean;
+    targetKey: string | null;
+    targetVolume: number;
+  }>({
+    isPlaying: false,
+    isMuted: false,
+    targetKey: null,
+    targetVolume: 0,
+  });
   const mediaCacheRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
   const exportAbortRef = useRef<AbortController | null>(null);
+  const musicAbortRef = useRef<AbortController | null>(null);
   const narrationTimerRef = useRef<number | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -75,13 +97,15 @@ export function StageScreeningRoom({
   const [exportPercent, setExportPercent] = useState(0);
   const [exportLabel, setExportLabel] = useState('');
   const [exportError, setExportError] = useState<string | null>(null);
+  const [isBatchMusic, setIsBatchMusic] = useState(false);
   const [mediaVersion, setMediaVersion] = useState(0);
 
-  // Build scene timeline offsets + warm closing picture-book plate
+  // Build full picture-book timeline: Opening Title Card -> Scenes -> Closing End Plate
   const timeline = useMemo(() => {
-    let cursor = 0;
-    const segments = project.scenes.map((scene) => {
-      const duration = getEffectiveSceneDuration(scene);
+    const titleCardDuration = project.scenes.length > 0 ? TITLE_CARD_DURATION_SEC : 0;
+    let cursor = titleCardDuration;
+    const segments = project.scenes.map((scene, idx) => {
+      const duration = getEffectiveSceneDuration(scene, idx === project.scenes.length - 1);
       const start = cursor;
       cursor += duration;
       return { scene, start, end: cursor, duration };
@@ -89,23 +113,71 @@ export function StageScreeningRoom({
     const endCardStart = cursor;
     const totalDuration =
       segments.length > 0 ? Math.max(1, cursor + END_CARD_DURATION_SEC) : 1;
-    return { segments, endCardStart, totalDuration };
+    return { titleCardDuration, segments, endCardStart, totalDuration };
   }, [project.scenes]);
 
-  const isInEndCard = timeline.segments.length > 0 && currentTime >= timeline.endCardStart;
+  const isInTitleCard =
+    timeline.segments.length > 0 && currentTime < timeline.titleCardDuration;
+  const isInEndCard =
+    timeline.segments.length > 0 && currentTime >= timeline.endCardStart;
 
   // Active segment lookup
   const activeSegmentIndex = useMemo(() => {
+    if (isInTitleCard) return 0;
     if (isInEndCard) return Math.max(0, timeline.segments.length - 1);
     const idx = timeline.segments.findIndex(
       (seg) => currentTime >= seg.start && currentTime < seg.end
     );
     if (idx !== -1) return idx;
     return Math.max(0, timeline.segments.length - 1);
-  }, [timeline.segments, currentTime, isInEndCard]);
+  }, [timeline.segments, currentTime, isInTitleCard, isInEndCard]);
 
   const activeSegment = timeline.segments[activeSegmentIndex];
-  const previousSegment = activeSegmentIndex > 0 ? timeline.segments[activeSegmentIndex - 1] : null;
+  const previousSegment =
+    !isInTitleCard && activeSegmentIndex > 0 ? timeline.segments[activeSegmentIndex - 1] : null;
+
+  const activeMoods = useMemo(() => getActiveProjectMoods(project), [project.scenes]);
+  const moodCueCounts = useMemo(() => countReadyActiveMoodCues(project), [project]);
+
+  // Keep a small reusable pool of looping <audio> elements for all composed mood cues + legacy track
+  useEffect(() => {
+    const desiredUrls = new Map<string, string>();
+    if (project.musicAudio) {
+      desiredUrls.set('legacy-default', project.musicAudio);
+    }
+    for (const mood of activeMoods) {
+      const audio = project.musicCues?.[mood]?.audio;
+      if (audio) {
+        desiredUrls.set(mood, audio);
+      }
+    }
+
+    const pool = musicPoolRef.current;
+    // Remove stale tracks
+    for (const [key, audioEl] of pool.entries()) {
+      if (!desiredUrls.has(key)) {
+        audioEl.pause();
+        audioEl.src = '';
+        pool.delete(key);
+      }
+    }
+    // Add or update active tracks
+    for (const [key, url] of desiredUrls.entries()) {
+      let el = pool.get(key);
+      if (!el) {
+        el = new Audio();
+        el.loop = true;
+        el.preload = 'auto';
+        el.volume = 0;
+        el.src = url;
+        pool.set(key, el);
+      } else if (el.src !== url) {
+        el.pause();
+        el.volume = 0;
+        el.src = url;
+      }
+    }
+  }, [project.musicAudio, project.musicCues, activeMoods]);
 
   // Preload visual media elements into cache
   useEffect(() => {
@@ -161,12 +233,34 @@ export function StageScreeningRoom({
     return null;
   };
 
-  // Draw current frame to canvas with true cross-dissolve between consecutive scenes & closing plate
+  // Draw current frame to canvas (Opening Plate -> Cross-dissolved Scenes -> Closing Plate)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !activeSegment) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    if (isInTitleCard) {
+      const firstSeg = timeline.segments[0];
+      const firstVisual = firstSeg ? getSceneVisual(firstSeg.scene.id) : null;
+      const titleProgress =
+        timeline.titleCardDuration > 0
+          ? Math.max(0, Math.min(1, currentTime / timeline.titleCardDuration))
+          : 1;
+
+      drawTitleCardFrame({
+        ctx,
+        storyTitle: project.title,
+        nativeTitle: project.nativeTitle,
+        language: project.language,
+        captionMode: project.captionMode,
+        titleProgress,
+        firstScene: firstSeg?.scene ?? null,
+        firstMediaElement: firstVisual,
+        isPlaying,
+      });
+      return;
+    }
 
     if (isInEndCard) {
       const endOffsetSec = Math.max(0, currentTime - timeline.endCardStart);
@@ -209,6 +303,7 @@ export function StageScreeningRoom({
       storyTitle: project.title,
       outgoingScene: previousSegment?.scene ?? null,
       outgoingMediaElement: prevVisual,
+      outgoingSceneProgress: 1 + (sceneOffsetSec / Math.max(1, activeSegment.duration)) * 0.12,
       crossfadeProgress,
       isFirstScene: activeSegmentIndex === 0,
       isFinalScene: activeSegmentIndex === timeline.segments.length - 1,
@@ -217,7 +312,9 @@ export function StageScreeningRoom({
   }, [
     currentTime,
     isPlaying,
+    isInTitleCard,
     isInEndCard,
+    timeline.titleCardDuration,
     timeline.endCardStart,
     activeSegment,
     previousSegment,
@@ -263,26 +360,60 @@ export function StageScreeningRoom({
     setIsPlaying(false);
     setCurrentTime(0);
     narrationAudioRef.current?.pause();
-    musicAudioRef.current?.pause();
+    musicPoolRef.current.forEach((el) => {
+      el.pause();
+      el.volume = 0;
+    });
   }, [project.id]);
 
-  // Synchronize AI video playback + Narration (with gentle pre-roll) + Acoustic Music
+  // Synchronize AI video playback (keeping outgoing clips live during dissolves!) & Narration
   useEffect(() => {
     if (narrationTimerRef.current !== null) {
       window.clearTimeout(narrationTimerRef.current);
       narrationTimerRef.current = null;
     }
 
-    // Pause all non-active cached videos
+    const activeVisual =
+      !isInTitleCard && !isInEndCard && activeSegment
+        ? getSceneVisual(activeSegment.scene.id)
+        : null;
+    const sceneOffset = Math.max(0, currentTime - (activeSegment?.start || 0));
+    const crossfadeWindow = activeSegment
+      ? Math.min(CROSSFADE_DURATION_SEC, activeSegment.duration * 0.35)
+      : 0;
+    const isActivelyDissolvingScene =
+      isPlaying && !isInTitleCard && !isInEndCard && Boolean(previousSegment) && sceneOffset < crossfadeWindow;
+    const outgoingVisual = isActivelyDissolvingScene && previousSegment
+      ? getSceneVisual(previousSegment.scene.id)
+      : null;
+
+    const endOffset = isInEndCard ? Math.max(0, currentTime - timeline.endCardStart) : 0;
+    const lastSeg = timeline.segments[timeline.segments.length - 1];
+    const endDissolveVisual =
+      isPlaying && isInEndCard && endOffset < END_CARD_CROSSFADE_SEC && lastSeg
+        ? getSceneVisual(lastSeg.scene.id)
+        : null;
+
+    // Keep active + actively-dissolving outgoing video alive; pause all other cached videos
     mediaCacheRef.current.forEach((el) => {
       if (el instanceof HTMLVideoElement) {
-        el.pause();
+        if (el !== activeVisual && el !== outgoingVisual && el !== endDissolveVisual) {
+          el.pause();
+        }
       }
     });
 
-    const sceneOffset = Math.max(0, currentTime - (activeSegment?.start || 0));
-    const activeVisual =
-      !isInEndCard && activeSegment ? getSceneVisual(activeSegment.scene.id) : null;
+    // Park Scene 1 at Frame 0 cleanly during Opening Title Card
+    if (isInTitleCard && timeline.segments[0]) {
+      const firstVis = getSceneVisual(timeline.segments[0].scene.id);
+      if (firstVis instanceof HTMLVideoElement) {
+        firstVis.pause();
+        if (firstVis.currentTime > 0.05) {
+          firstVis.currentTime = 0;
+        }
+      }
+    }
+
     if (activeVisual instanceof HTMLVideoElement) {
       activeVisual.loop = false;
       const clipDuration =
@@ -305,8 +436,9 @@ export function StageScreeningRoom({
     // Narration audio sync per scene with brief breathing pause after visual cut
     const narEl = narrationAudioRef.current;
     if (narEl) {
-      const sceneAudio = !isInEndCard ? activeSegment?.scene.narrationAudio : undefined;
-      const preRollSec = activeSegmentIndex > 0 ? NARRATION_PREROLL_SEC : 0.15;
+      const sceneAudio =
+        !isInTitleCard && !isInEndCard ? activeSegment?.scene.narrationAudio : undefined;
+      const preRollSec = NARRATION_PREROLL_SEC;
       if (isPlaying && sceneAudio) {
         if (narEl.src !== sceneAudio) {
           narEl.src = sceneAudio;
@@ -335,37 +467,6 @@ export function StageScreeningRoom({
       }
     }
 
-    // Background acoustic soundtrack sync with automatic ducking
-    const musEl = musicAudioRef.current;
-    if (musEl) {
-      if (isPlaying && project.musicAudio) {
-        if (musEl.src !== project.musicAudio) {
-          musEl.src = project.musicAudio;
-        }
-        musEl.loop = true;
-        musEl.muted = isMuted;
-        const hasVoice = !isInEndCard && Boolean(activeSegment?.scene.narrationAudio);
-        const baseVol = Math.max(
-          0.03,
-          Math.min(0.85, hasVoice ? project.musicVolume * 0.45 : project.musicVolume * 0.75)
-        );
-        if (isInEndCard) {
-          const endProgress = Math.max(
-            0,
-            Math.min(1, (currentTime - timeline.endCardStart) / END_CARD_DURATION_SEC)
-          );
-          const fadeFactor =
-            endProgress <= 0.2 ? 1 : Math.max(0, 1 - (endProgress - 0.2) / 0.8);
-          musEl.volume = baseVol * fadeFactor;
-        } else {
-          musEl.volume = baseVol;
-        }
-        musEl.play().catch(() => {});
-      } else {
-        musEl.pause();
-      }
-    }
-
     return () => {
       if (narrationTimerRef.current !== null) {
         window.clearTimeout(narrationTimerRef.current);
@@ -374,46 +475,139 @@ export function StageScreeningRoom({
     };
   }, [
     isPlaying,
+    isInTitleCard,
     isInEndCard,
     activeSegmentIndex,
     activeSegment?.scene.narrationAudio,
-    project.musicAudio,
   ]);
 
-  // Adjust live mix level, mute state, and closing music fade-out smoothly without interrupting playback
+  // Pause outgoing video once the 0.9s dissolve window completes during live playback
+  useEffect(() => {
+    if (!isPlaying) return;
+    if (!isInTitleCard && !isInEndCard && previousSegment && activeSegment) {
+      const sceneOffset = Math.max(0, currentTime - activeSegment.start);
+      const crossfadeWindow = Math.min(CROSSFADE_DURATION_SEC, activeSegment.duration * 0.35);
+      if (sceneOffset >= crossfadeWindow) {
+        const prevVis = getSceneVisual(previousSegment.scene.id);
+        if (prevVis instanceof HTMLVideoElement && !prevVis.paused) {
+          prevVis.pause();
+        }
+      }
+    } else if (isInEndCard) {
+      const endOffset = Math.max(0, currentTime - timeline.endCardStart);
+      if (endOffset >= END_CARD_CROSSFADE_SEC) {
+        const lastSeg = timeline.segments[timeline.segments.length - 1];
+        const lastVis = lastSeg ? getSceneVisual(lastSeg.scene.id) : null;
+        if (lastVis instanceof HTMLVideoElement && !lastVis.paused) {
+          lastVis.pause();
+        }
+      }
+    }
+  }, [currentTime, isPlaying, isInTitleCard, isInEndCard, previousSegment, activeSegment, timeline.endCardStart, timeline.segments]);
+
+  // Compute current target emotional music cue & live mix volume
   useEffect(() => {
     const narEl = narrationAudioRef.current;
     if (narEl) {
       narEl.muted = isMuted;
     }
-    const musEl = musicAudioRef.current;
-    if (musEl) {
-      musEl.muted = isMuted;
-      const hasVoice = !isInEndCard && Boolean(activeSegment?.scene.narrationAudio);
-      const baseVol = Math.max(
-        0.03,
-        Math.min(0.85, hasVoice ? project.musicVolume * 0.45 : project.musicVolume * 0.75)
+
+    const moodScene = isInTitleCard
+      ? timeline.segments[0]?.scene
+      : isInEndCard
+        ? timeline.segments[timeline.segments.length - 1]?.scene
+        : activeSegment?.scene;
+
+    const resolvedTrack = moodScene
+      ? resolveAudioForMood(project, getSceneMusicMood(moodScene))
+      : null;
+
+    const hasVoice =
+      !isInTitleCard && !isInEndCard && Boolean(activeSegment?.scene.narrationAudio);
+    const baseVol = Math.max(
+      0.03,
+      Math.min(0.85, hasVoice ? project.musicVolume * 0.45 : project.musicVolume * 0.75)
+    );
+
+    let targetVolume = baseVol;
+    if (isInTitleCard) {
+      const titleFade = Math.max(0.15, Math.min(1, currentTime / 1.0));
+      targetVolume = project.musicVolume * 0.72 * titleFade;
+    } else if (isInEndCard) {
+      const endProgress = Math.max(
+        0,
+        Math.min(1, (currentTime - timeline.endCardStart) / END_CARD_DURATION_SEC)
       );
-      if (isInEndCard) {
-        const endProgress = Math.max(
-          0,
-          Math.min(1, (currentTime - timeline.endCardStart) / END_CARD_DURATION_SEC)
-        );
-        const fadeFactor =
-          endProgress <= 0.2 ? 1 : Math.max(0, 1 - (endProgress - 0.2) / 0.8);
-        musEl.volume = baseVol * fadeFactor;
-      } else {
-        musEl.volume = baseVol;
-      }
+      const fadeFactor =
+        endProgress <= 0.2 ? 1 : Math.max(0, 1 - (endProgress - 0.2) / 0.8);
+      targetVolume = baseVol * fadeFactor;
+    }
+
+    musicTargetRef.current = {
+      isPlaying,
+      isMuted,
+      targetKey: resolvedTrack?.key ?? null,
+      targetVolume,
+    };
+
+    if (!isPlaying) {
+      musicPoolRef.current.forEach((el) => {
+        el.muted = isMuted;
+        el.pause();
+      });
     }
   }, [
+    isPlaying,
     isMuted,
-    project.musicVolume,
-    activeSegment?.scene.narrationAudio,
+    isInTitleCard,
     isInEndCard,
     currentTime,
     timeline.endCardStart,
+    timeline.segments,
+    activeSegment?.scene,
+    project.musicVolume,
+    project.musicAudio,
+    project.musicCues,
   ]);
+
+  // Smooth multi-mood audio crossfader loop during active playback
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+
+    const stepAudio = (now: number) => {
+      const dt = Math.min(0.1, Math.max(0.008, (now - lastTs) / 1000));
+      lastTs = now;
+      const { isMuted: muted, targetKey, targetVolume } = musicTargetRef.current;
+      const rampRate = dt / 0.85; // ~0.85s smooth crossfade between mood cues
+
+      musicPoolRef.current.forEach((el, key) => {
+        el.muted = muted;
+        const desired = targetKey && key === targetKey ? Math.max(0, Math.min(1, targetVolume)) : 0;
+
+        if (desired > 0.005 && el.paused) {
+          el.play().catch(() => {});
+        }
+
+        const diff = desired - el.volume;
+        if (Math.abs(diff) <= rampRate) {
+          el.volume = desired;
+        } else {
+          el.volume = Math.max(0, Math.min(1, el.volume + Math.sign(diff) * rampRate));
+        }
+
+        if (desired === 0 && el.volume <= 0.004 && !el.paused) {
+          el.pause();
+        }
+      });
+
+      rafId = requestAnimationFrame(stepAudio);
+    };
+
+    rafId = requestAnimationFrame(stepAudio);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying]);
 
   // Cleanup audio on unmount
   useEffect(() => {
@@ -423,8 +617,9 @@ export function StageScreeningRoom({
         narrationTimerRef.current = null;
       }
       narrationAudioRef.current?.pause();
-      musicAudioRef.current?.pause();
+      musicPoolRef.current.forEach((el) => el.pause());
       exportAbortRef.current?.abort();
+      musicAbortRef.current?.abort();
     };
   }, []);
 
@@ -441,7 +636,7 @@ export function StageScreeningRoom({
       narrationTimerRef.current = null;
     }
     setCurrentTime(nextTime);
-    if (nextTime >= timeline.endCardStart) {
+    if (nextTime < timeline.titleCardDuration || nextTime >= timeline.endCardStart) {
       narrationAudioRef.current?.pause();
       return;
     }
@@ -452,7 +647,7 @@ export function StageScreeningRoom({
     const targetSeg = timeline.segments[resolvedIdx];
     if (!targetSeg) return;
     const offset = Math.max(0, nextTime - targetSeg.start);
-    const preRollSec = resolvedIdx > 0 ? NARRATION_PREROLL_SEC : 0.15;
+    const preRollSec = NARRATION_PREROLL_SEC;
 
     const visual = getSceneVisual(targetSeg.scene.id);
     if (visual instanceof HTMLVideoElement) {
@@ -532,27 +727,75 @@ export function StageScreeningRoom({
     }
   };
 
-  const handleGenerateMusic = async () => {
-    onUpdateProject((prev) => ({
-      ...prev,
-      musicStatus: 'generating',
-      musicError: undefined,
-    }));
-    try {
-      const result = await requestAcousticMusic({ musicPrompt: project.musicPrompt });
-      onUpdateProject((prev) => ({
+  const updateMoodCue = (
+    mood: SceneMusicMood,
+    patch: Partial<{ prompt: string; audio: string; status: 'idle' | 'generating' | 'ready' | 'error'; error?: string }>
+  ) => {
+    onUpdateProject((prev) => {
+      const currentTrack = getMoodCueTrack(prev, mood);
+      const nextTrack = { ...currentTrack, ...patch };
+      return {
         ...prev,
-        musicAudio: result.audioDataUrl,
-        musicStatus: 'ready',
-        musicError: undefined,
+        musicCues: {
+          ...(prev.musicCues || {}),
+          [mood]: nextTrack,
+        },
+        // Keep legacy primary musicAudio in sync with heroic-warm for seamless fallbacks
+        ...(mood === 'heroic-warm' && patch.audio
+          ? { musicAudio: patch.audio, musicStatus: 'ready' as const, musicError: undefined }
+          : {}),
         updatedAt: Date.now(),
-      }));
+      };
+    });
+  };
+
+  const handleGenerateMoodCue = async (mood: SceneMusicMood, signal?: AbortSignal) => {
+    const track = getMoodCueTrack(project, mood);
+    if (!track.prompt.trim()) return;
+    updateMoodCue(mood, { status: 'generating', error: undefined });
+    try {
+      const result = await requestAcousticMusic(
+        { musicPrompt: track.prompt, mood },
+        signal
+      );
+      if (signal?.aborted) {
+        updateMoodCue(mood, { status: track.audio ? 'ready' : 'idle' });
+        return;
+      }
+      updateMoodCue(mood, {
+        audio: result.audioDataUrl,
+        status: 'ready',
+        error: undefined,
+      });
     } catch (err) {
-      onUpdateProject((prev) => ({
-        ...prev,
-        musicStatus: 'error',
-        musicError: err instanceof Error ? err.message : 'Failed to compose acoustic score.',
-      }));
+      if (signal?.aborted) {
+        updateMoodCue(mood, { status: track.audio ? 'ready' : 'idle' });
+        return;
+      }
+      updateMoodCue(mood, {
+        status: 'error',
+        error: err instanceof Error ? err.message : 'Failed to compose mood cue.',
+      });
+    }
+  };
+
+  const handleBatchComposeMoodCues = async (onlyMissing: boolean) => {
+    const targets = onlyMissing
+      ? activeMoods.filter((m) => !getMoodCueTrack(project, m).audio)
+      : activeMoods;
+    if (targets.length === 0) return;
+
+    const controller = new AbortController();
+    musicAbortRef.current = controller;
+    setIsBatchMusic(true);
+    try {
+      for (const mood of targets) {
+        if (controller.signal.aborted) break;
+        await handleGenerateMoodCue(mood, controller.signal);
+      }
+    } finally {
+      setIsBatchMusic(false);
+      musicAbortRef.current = null;
     }
   };
 
@@ -561,25 +804,29 @@ export function StageScreeningRoom({
   const aiClipCount = project.scenes.filter(
     (s) => s.motionMode === 'ai-video' && Boolean(s.videoClipUrl)
   ).length;
+  const anyCueGenerating =
+    isBatchMusic ||
+    activeMoods.some((m) => getMoodCueTrack(project, m).status === 'generating');
+  const allActiveCuesReady =
+    moodCueCounts.total > 0 && moodCueCounts.ready >= moodCueCounts.total;
 
   return (
     <div className="space-y-8">
       <audio ref={narrationAudioRef} className="hidden" />
-      <audio ref={musicAudioRef} className="hidden" />
 
       {/* Stage Header */}
       <div className="flex flex-col gap-4 border-b border-[#E4E1DA] pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <p className="font-mono text-xs text-[#57534E] tabular-nums">
             Stage 05 · {illustratedCount}/{project.scenes.length} art · {aiClipCount} AI clips ·{' '}
-            {voicedCount} voiceovers · {project.musicAudio ? 'score ready' : 'no score'} ·{' '}
+            {voicedCount} voiceovers · {moodCueCounts.ready}/{moodCueCounts.total} score cues ·{' '}
             {formatTimecode(timeline.totalDuration)} runtime
           </p>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-[#18181B]">
             Screening Room &amp; Audio Mix
           </h1>
           <p className="text-sm text-[#57534E]">
-            Preview your assembled tissue-paper story film, compose and balance the acoustic soundtrack live against narration, toggle bilingual captions, and export `.webm`.
+            Preview your assembled tissue-paper story film with opening &amp; closing bookplates, compose mood-matched acoustic act cues that crossfade per scene, and export `.webm`.
           </p>
         </div>
 
@@ -659,9 +906,11 @@ export function StageScreeningRoom({
             <div className="flex items-center justify-between font-mono text-xs text-[#57534E] tabular-nums">
               <span>{formatTimecode(currentTime)}</span>
               <span>
-                {isInEndCard
-                  ? 'Closing Plate — The End'
-                  : `Scene ${String(activeSegment?.scene.index || 1).padStart(2, '0')} — ${activeSegment?.scene.title}`}
+                {isInTitleCard
+                  ? 'Opening Plate — Title Card'
+                  : isInEndCard
+                    ? 'Closing Plate — The End'
+                    : `Scene ${String(activeSegment?.scene.index || 1).padStart(2, '0')} — ${activeSegment?.scene.title} · ${MUSIC_MOOD_META[getSceneMusicMood(activeSegment.scene)].shortLabel}`}
               </span>
               <span>{formatTimecode(timeline.totalDuration)}</span>
             </div>
@@ -672,13 +921,15 @@ export function StageScreeningRoom({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  jumpToScene(
-                    isInEndCard
-                      ? Math.max(0, timeline.segments.length - 1)
-                      : Math.max(0, activeSegmentIndex - 1)
-                  )
-                }
+                onClick={() => {
+                  if (isInEndCard) {
+                    jumpToScene(Math.max(0, timeline.segments.length - 1));
+                  } else if (!isInTitleCard && activeSegmentIndex === 0) {
+                    handleScrub(0);
+                  } else {
+                    jumpToScene(Math.max(0, activeSegmentIndex - 1));
+                  }
+                }}
                 className="rounded-lg border border-[#E4E1DA] p-2 text-[#18181B] hover:bg-[#F2F0EB] cursor-pointer"
                 aria-label="Previous scene"
               >
@@ -696,9 +947,13 @@ export function StageScreeningRoom({
 
               <button
                 type="button"
-                onClick={() =>
-                  jumpToScene(Math.min(timeline.segments.length - 1, activeSegmentIndex + 1))
-                }
+                onClick={() => {
+                  if (isInTitleCard) {
+                    jumpToScene(0);
+                  } else {
+                    jumpToScene(Math.min(timeline.segments.length - 1, activeSegmentIndex + 1));
+                  }
+                }}
                 className="rounded-lg border border-[#E4E1DA] p-2 text-[#18181B] hover:bg-[#F2F0EB] cursor-pointer"
                 aria-label="Next scene"
               >
@@ -767,55 +1022,27 @@ export function StageScreeningRoom({
         </div>
       </section>
 
-      {/* Acoustic Storybook Soundtrack & Live Mix (Lyria) */}
+      {/* Multi-Mood Acoustic Storybook Act Score (Lyria) */}
       <section className="rounded-2xl border border-[#E4E1DA] bg-white p-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E4E1DA] pb-5">
           <div className="space-y-1">
-            <h2 className="font-display text-xl font-semibold text-[#18181B]">
-              Acoustic Storybook Soundtrack
-            </h2>
+            <div className="flex items-center gap-3">
+              <h2 className="font-display text-xl font-semibold text-[#18181B]">
+                Acoustic Act Soundtrack (Multi-Mood)
+              </h2>
+              {allActiveCuesReady && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-[#2B7A4B]">
+                  <Check className="h-3.5 w-3.5" />
+                  All {moodCueCounts.total} cues ready
+                </span>
+              )}
+            </div>
             <p className="text-xs text-[#57534E]">
-              Compose a gentle 30-second loopable acoustic chamber track via Lyria. Flows across scene cross-dissolves, automatically ducks beneath narration, and updates live as you adjust the level below.
+              Compose mood-matched Lyria chamber cues for each emotional act. Playback and `.webm` export crossfade smoothly between moods as scenes shift, and duck automatically beneath narration.
             </p>
           </div>
-          {project.musicAudio && (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#2B7A4B]">
-              <Check className="h-3.5 w-3.5" />
-              Score ready
-            </span>
-          )}
-        </div>
 
-        <div className="space-y-1.5">
-          <label htmlFor="screening-music-prompt" className="block text-xs font-medium text-[#57534E]">
-            Instrumentation &amp; Mood Prompt
-          </label>
-          <textarea
-            id="screening-music-prompt"
-            rows={2}
-            value={project.musicPrompt}
-            onChange={(e) =>
-              onUpdateProject((prev) => ({
-                ...prev,
-                musicPrompt: e.target.value,
-                updatedAt: Date.now(),
-              }))
-            }
-            className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-[#E4E1DA]">
-          <div className="flex flex-wrap items-center gap-5 flex-1">
-            {project.musicAudio ? (
-              <audio controls loop src={project.musicAudio} className="h-9 w-full max-w-sm" />
-            ) : (
-              <span className="inline-flex items-center gap-2 text-xs text-[#57534E]">
-                <Music className="h-4 w-4" />
-                No soundtrack composed yet
-              </span>
-            )}
-
+          <div className="flex flex-wrap items-center gap-4">
             <label className="flex items-center gap-2.5 text-xs text-[#57534E]">
               <Volume2 className="h-4 w-4" />
               <span>Music level</span>
@@ -838,32 +1065,113 @@ export function StageScreeningRoom({
                 {Math.round(project.musicVolume * 100)}%
               </span>
             </label>
-          </div>
 
-          <button
-            type="button"
-            disabled={project.musicStatus === 'generating' || !project.musicPrompt.trim()}
-            onClick={handleGenerateMusic}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#18181B] px-4 py-2 text-xs font-medium text-white hover:bg-[#D63A2A] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {project.musicStatus === 'generating' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {isBatchMusic ? (
+              <button
+                type="button"
+                onClick={() => musicAbortRef.current?.abort()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D63A2A] bg-white px-4 py-2 text-xs font-medium text-[#D63A2A] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Square className="h-3.5 w-3.5" />
+                Stop Composing
+              </button>
             ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
+              <button
+                type="button"
+                disabled={anyCueGenerating}
+                onClick={() => handleBatchComposeMoodCues(!allActiveCuesReady)}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#18181B] px-4 py-2 text-xs font-medium text-white hover:bg-[#D63A2A] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Music className="h-3.5 w-3.5" />
+                {allActiveCuesReady
+                  ? `Re-compose All ${activeMoods.length} Cues`
+                  : `Compose Missing Act Cues (${moodCueCounts.total - moodCueCounts.ready})`}
+              </button>
             )}
-            {project.musicStatus === 'generating'
-              ? 'Composing Score...'
-              : project.musicAudio
-                ? 'Re-compose Soundtrack'
-                : 'Compose Acoustic Soundtrack'}
-          </button>
+          </div>
         </div>
 
-        {project.musicError && (
-          <div className="rounded-lg border border-[#D63A2A]/30 bg-[#D63A2A]/5 px-4 py-3 text-xs text-[#D63A2A]">
-            {project.musicError}
-          </div>
-        )}
+        {/* Per-Mood Cue Rows */}
+        <div className="divide-y divide-[#E4E1DA]">
+          {activeMoods.map((mood) => {
+            const meta = MUSIC_MOOD_META[mood];
+            const track = getMoodCueTrack(project, mood);
+            const isComposingThis = track.status === 'generating';
+            const assignedScenes = project.scenes
+              .filter((s) => getSceneMusicMood(s) === mood)
+              .map((s) => String(s.index).padStart(2, '0'));
+
+            return (
+              <div key={mood} className="py-5 first:pt-1 last:pb-1 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-display text-base font-semibold text-[#18181B]">
+                        {meta.label}
+                      </span>
+                      <span className="text-[#57534E]" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="font-mono text-[#57534E] tabular-nums">
+                        {assignedScenes.length === 1
+                          ? `Scene ${assignedScenes[0]}`
+                          : `Scenes ${assignedScenes.join(', ')}`}
+                      </span>
+                      {track.audio && (
+                        <>
+                          <span className="text-[#57534E]" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-medium text-[#2B7A4B]">
+                            <Check className="h-3.5 w-3.5" />
+                            Cue ready
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <p className="text-xs text-[#57534E]">{meta.description}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isComposingThis || isBatchMusic || !track.prompt.trim()}
+                    onClick={() => handleGenerateMoodCue(mood)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E1DA] bg-white px-3.5 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#F2F0EB] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {isComposingThis ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D63A2A]" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    {isComposingThis
+                      ? 'Composing...'
+                      : track.audio
+                        ? 'Re-compose Cue'
+                        : 'Compose Cue'}
+                  </button>
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={track.prompt}
+                  aria-label={`${meta.label} instrumentation prompt`}
+                  onChange={(e) => updateMoodCue(mood, { prompt: e.target.value })}
+                  className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-xs leading-relaxed text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                />
+
+                {track.audio && (
+                  <audio controls loop src={track.audio} className="h-9 w-full max-w-md" />
+                )}
+
+                {track.error && (
+                  <div className="rounded-lg border border-[#D63A2A]/30 bg-[#D63A2A]/5 px-3.5 py-2 text-xs text-[#D63A2A]">
+                    {track.error}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </section>
 
       {/* Interactive Scene Reel Strip */}
@@ -896,11 +1204,12 @@ export function StageScreeningRoom({
 
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
           {timeline.segments.map((seg, idx) => {
-            const isCurrent = idx === activeSegmentIndex;
+            const isCurrent = !isInTitleCard && !isInEndCard && idx === activeSegmentIndex;
             const modeLabel =
               seg.scene.motionMode === 'ai-video' && seg.scene.videoClipUrl
                 ? 'AI Video'
                 : '2D Cutout';
+            const moodShort = MUSIC_MOOD_META[getSceneMusicMood(seg.scene)].shortLabel;
             return (
               <button
                 key={seg.scene.id}
@@ -924,7 +1233,7 @@ export function StageScreeningRoom({
                 </div>
                 <div className="p-3 space-y-0.5">
                   <p className="font-mono text-[11px] text-[#57534E] tabular-nums">
-                    0{seg.scene.index} · {modeLabel} · {seg.duration}s
+                    {String(seg.scene.index).padStart(2, '0')} · {modeLabel} · {Math.round(seg.duration)}s · {moodShort}
                   </p>
                   <p className="text-xs font-medium text-[#18181B] truncate">{seg.scene.title}</p>
                 </div>

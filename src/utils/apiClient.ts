@@ -3,6 +3,7 @@ import type {
   ImageQualityTier,
   PaletteSwatch,
   ReferenceMode,
+  SceneMusicMood,
   StoryLanguage,
   StoryScene,
   StyleProfile,
@@ -25,10 +26,23 @@ async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Pr
   return payload as T;
 }
 
+export interface ExtractedCastCharacter {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+}
+
 export interface StoryboardApiResponse {
+  characters?: ExtractedCastCharacter[];
   characterBible: string;
   styleNotes: string;
   musicPrompt: string;
+  musicCuePrompts?: {
+    heroicWarm: string;
+    somberTense: string;
+    joyfulFinale: string;
+  };
   palette: PaletteSwatch[];
   groundingNotes?: string;
   groundingSources?: GroundingSource[];
@@ -41,6 +55,8 @@ export interface StoryboardApiResponse {
     visualPrompt: string;
     motionPrompt: string;
     backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+    musicMood?: SceneMusicMood;
+    characterIds?: string[];
     referenceMode?: ReferenceMode;
     durationSec: number;
   }>;
@@ -56,6 +72,25 @@ export function requestStoryboard(params: {
   return postJson<StoryboardApiResponse>('/api/pipeline/storyboard', params);
 }
 
+export function requestExtractCast(
+  params: {
+    storyTitle: string;
+    characterBible: string;
+    scenes: Array<{
+      id: string;
+      title: string;
+      narrationText: string;
+      visualPrompt: string;
+    }>;
+  },
+  signal?: AbortSignal
+) {
+  return postJson<{
+    characters: ExtractedCastCharacter[];
+    sceneTags: Record<string, string[]>;
+  }>('/api/pipeline/extract-cast', params, signal);
+}
+
 export interface SplitBeatApiResponse {
   beats: Array<{
     title: string;
@@ -64,6 +99,8 @@ export interface SplitBeatApiResponse {
     visualPrompt: string;
     motionPrompt: string;
     backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+    musicMood?: SceneMusicMood;
+    characterIds?: string[];
     referenceMode?: ReferenceMode;
     durationSec: number;
   }>;
@@ -74,6 +111,7 @@ export function requestSplitBeat(
     storyTitle: string;
     language: StoryLanguage;
     characterBible: string;
+    characters?: ExtractedCastCharacter[];
     targetParts?: number;
     scene: {
       title: string;
@@ -82,6 +120,8 @@ export function requestSplitBeat(
       visualPrompt: string;
       motionPrompt: string;
       backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+      musicMood?: SceneMusicMood;
+      characterIds?: string[];
     };
   },
   signal?: AbortSignal
@@ -94,6 +134,8 @@ export function requestStyleSheet(
     title: string;
     styleProfile: StyleProfile;
     imageQuality: ImageQualityTier;
+    character?: ExtractedCastCharacter;
+    styleAnchorImage?: string;
   },
   signal?: AbortSignal
 ) {
@@ -112,6 +154,13 @@ export function requestSceneKeyframe(
     backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
     styleProfile: StyleProfile;
     imageQuality: ImageQualityTier;
+    useCastMode?: boolean;
+    characterReferences?: Array<{
+      id: string;
+      name: string;
+      description: string;
+      image?: string;
+    }>;
     referenceSheetImage?: string;
     previousKeyframeImage?: string;
     referenceMode?: ReferenceMode;
@@ -134,6 +183,12 @@ export function requestSceneVideo(
     translationText?: string;
     language?: StoryLanguage;
     styleProfile: StyleProfile;
+    characterReferences?: Array<{
+      id: string;
+      name: string;
+      description: string;
+      image?: string;
+    }>;
     durationSec: number;
   },
   signal?: AbortSignal
@@ -151,14 +206,18 @@ export function requestSceneNarration(
     text: string;
     language: StoryLanguage;
     voiceName: VoiceName;
+    mood?: SceneMusicMood;
   },
   signal?: AbortSignal
 ) {
   return postJson<{ audioDataUrl: string }>('/api/pipeline/narration', params, signal);
 }
 
-export function requestAcousticMusic(params: { musicPrompt: string }) {
-  return postJson<{ audioDataUrl: string; notes: string }>('/api/pipeline/music', params);
+export function requestAcousticMusic(
+  params: { musicPrompt: string; mood?: SceneMusicMood },
+  signal?: AbortSignal
+) {
+  return postJson<{ audioDataUrl: string; notes: string }>('/api/pipeline/music', params, signal);
 }
 
 export function estimateSpeechSeconds(text: string, language: StoryLanguage): number {
@@ -184,8 +243,8 @@ export function computeTargetVideoDurationSec(
     }
   }
   if (scene.narrationDurationSec && scene.narrationDurationSec > 0) {
-    // Strictly single-shot 3s–15s Omni Flash clip with 0.25s pre-roll + 0.55s dissolve tail
-    return Math.max(3, Math.min(15, Math.ceil(scene.narrationDurationSec + 0.8)));
+    // Strictly single-shot 3s–15s Omni Flash clip with 0.25s pre-roll + live outgoing dissolve tail
+    return Math.max(3, Math.min(15, Math.ceil(scene.narrationDurationSec + 1.0)));
   }
   const estimated = estimateSpeechSeconds(scene.narrationText, language);
   return Math.max(3, Math.min(15, Math.max(scene.durationSec || 6, estimated)));

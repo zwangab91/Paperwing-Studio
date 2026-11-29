@@ -5,6 +5,7 @@ import type {
   GroundingSource,
   ImageQualityTier,
   ReferenceMode,
+  SceneMusicMood,
   StoryLanguage,
   StyleProfile,
   VoiceName,
@@ -95,9 +96,12 @@ export function compileCarleStyleBlock(
   };
 
   const backdropMap: Record<StyleProfile['backdropStyle'], string> = {
-    'archival-cream': 'clean matte archival cream-white studio illustration board background with generous breathing room',
-    'painted-wash': 'soft hand-painted atmospheric tissue-paper sky wash filling the full picture-book spread',
-    'storybook-mixed': 'clean archival cream-white board for daylight scenes and rich layered painted tissue paper for dusk or night',
+    'archival-cream':
+      'edge-to-edge full-bleed matte archival cream-white studio paper background extending completely to all four borders',
+    'painted-wash':
+      'edge-to-edge full-bleed hand-painted atmospheric tissue-paper sky wash extending completely to all four borders',
+    'storybook-mixed':
+      'edge-to-edge full-bleed archival cream-white paper for daylight scenes and edge-to-edge full-bleed layered painted tissue paper for dusk or night',
   };
 
   const swatches = includeCharacterBible
@@ -120,7 +124,7 @@ export function compileCarleStyleBlock(
     includeCharacterBible && styleProfile.styleNotes
       ? `- Art direction notes: ${styleProfile.styleNotes}`
       : '',
-    '- Strict constraints: Authentic 2D children’s picture-book collage illustration ONLY. Absolutely NO 3D CGI, NO glossy plastic rendering, NO digital airbrush gradients, NO photographic realism, NO text, NO letters, NO captions, NO watermarks.',
+    '- Strict constraints: Edge-to-edge full-bleed 16:9 2D children’s picture-book collage illustration ONLY. Absolutely NO picture frames, NO painted borders, NO white/cream margins framing dark skies, NO blank rectangular background voids, NO 3D CGI, NO glossy plastic rendering, NO digital airbrush gradients, NO photographic realism, NO text, NO letters, NO captions, NO watermarks.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -197,15 +201,22 @@ Summarize exact canonical facts (including original classical quotes if it is a 
   const systemInstruction = `You are a master children's picture-book director adapting stories into animated 2D paper-collage films in the exact artistic spirit of Eric Carle's "The Very Hungry Caterpillar" (Illuminated Films adaptation).
 Break the provided story into as many poetic, visually distinct beats as needed so that EVERY single beat fits comfortably inside one continuous 6–11 second animated shot (strictly under the 15s single-shot limit).
 - CRITICAL SHOT-PACING RULE: Each beat becomes one animated shot. Keep each scene's narrationText crisp and lyrical so it reads aloud in 6–11 seconds (roughly 12–24 English words or 18–36 Chinese characters per beat — NEVER long multi-sentence paragraphs). Place scene cuts right at major story reveals, transformations, or location shifts so visual cuts sync naturally with the narration. Always give the final beat a warm, resonant picture-book closing cadence rather than ending abruptly mid-action.
-- CRITICAL CHARACTER IDENTITY LOCK: In characterBible, explicitly specify IMMUTABLE visual anchors for every recurring character: exact apparent age & build, exact facial hair (explicitly state "clean-shaven" OR exact beard/mustache style — NEVER leave facial hair ambiguous), exact hairstyle & hair color, exact clothing/tunic colors & cut, and exact recurring accessories/companion creatures (exact count, colors, and placement). Across every scene's visualPrompt, NEVER age the character, NEVER add/remove beards, mustaches, or stubble, and NEVER drop or invent companion creatures—show exhaustion, thirst, or emotion strictly through posture, expression, and environment.
-- CRITICAL BACKDROP & LIGHTING CONTINUITY: Consecutive beats happening in the same sequence or time of day MUST share the same backgroundTone and cohesive sky/palette lighting. Never abruptly cut from a saturated painted sunset backdrop to a stark blank white studio backdrop on consecutive beats unless the story genuinely shifts time or setting.
-- CRITICAL EXPRESSIVE MOTION CHOREOGRAPHY: Write each scene's motionPrompt in vivid, concrete ENGLISH describing a real Start -> Middle -> End articulated 2D physical action (limbs striding/bending/lifting, hands scooping water, wings flapping powerfully, heads turning, cloth/hair streaming, waves surging, clouds drifting, petals swirling) matching what narrationText describes. NEVER write vague passive descriptions like "gentle cutout motion" or "camera slowly pans".
+- CRITICAL CHARACTER CAST & IDENTITY LOCK: Extract EVERY distinct recurring character OR distinct transformation form into the structured "characters" array as its own entry with a short kebab-case id (for example, create separate entries for distinct cast members as well as separate entries for pre-transformation and post-transformation forms). In each character's "description" (and combined in characterBible), explicitly lock IMMUTABLE visual anchors relevant to that subject: exact species/anatomy and build, apparent age, facial features, hair/headwear or surface markings/patterns, exact color palette, attire/garment cut, and recurring signature props. Across EVERY scene's visualPrompt where a character appears (regardless of lighting, weather, or camera angle), explicitly repeat their defining visual anchors so their silhouette, markings, colors, and attire never drift between scenes.
+- CRITICAL PER-SCENE CHARACTER TAGGING ("characterIds"): On EVERY scene, set "characterIds" to the EXACT list of IDs from the "characters" array that visibly appear in that scene's visualPrompt. Use [] (empty array) for pure landscape, environment, or object-only scenes where none of the cast characters visibly appear. NEVER tag a post-transformation form in a pre-transformation scene or vice versa!
+- CRITICAL BACKDROP & LIGHTING CONTINUITY: Consecutive beats happening in the same sequence or time of day MUST share the same backgroundTone and cohesive sky/palette lighting. Never abruptly cut from a saturated painted dusk or night backdrop to a stark blank white studio backdrop on consecutive beats unless the story genuinely shifts time or setting.
+- CRITICAL KEYFRAME-TO-MOTION START-STATE LOCK: Each scene's visualPrompt becomes Frame 0—the exact opening still illustration that AI animation begins from. Therefore, visualPrompt MUST strictly depict the exact START pose and world state of motionPrompt—NEVER the Middle or End outcome! For example, if motionPrompt describes a subject starting in one pose/location, performing an action in the middle, and ending in a new state or transformation, visualPrompt MUST depict the exact opening pose and un-transformed starting state.
+- CRITICAL EXPRESSIVE MOTION CHOREOGRAPHY: Write each scene's motionPrompt in vivid, concrete ENGLISH describing a real Start -> Middle -> End articulated 2D physical action (expressive body posture, jointed limb or appendage movement, head turns, facial expressions, and moving environmental paper layers appropriate to the scene) matching what narrationText describes. NEVER write vague passive descriptions like "gentle cutout motion" or "camera slowly pans".
+- CRITICAL EMOTIONAL ACT SCORING: Assign every scene a musicMood matching its dramatic emotion:
+  * "heroic-warm" — curious openings, wonder, lively journey, determined action
+  * "somber-tense" — danger, hardship, exhaustion, sorrow, quiet sacrifice, suspense
+  * "joyful-finale" — blooming transformation, peaceful reunion, radiant resolution
+  Also craft musicCuePrompts with 3 cohesive instrumental Lyria prompts sharing the same core storybook acoustic ensemble suited to the story's cultural setting and tone, tailored to each mood so the score shifts emotionally with the story.
 - Keep narrationText warm, rhythmic, and read-aloud friendly in the story's native language (${params.language === 'zh' ? 'Simplified Mandarin Chinese' : 'English'})—this single script is used for both voiceover narration and native on-screen captions.
 - Provide translationText as the natural ${params.language === 'zh' ? 'English' : 'Simplified Chinese'} translation of narrationText for bilingual subtitles.
-- Write visualPrompt in vivid, concrete ENGLISH describing cut-paper shapes, hand-painted acrylic tissue-paper textures, scissor-cut edges, and composition.
+- Write visualPrompt in vivid, concrete ENGLISH describing full-bleed edge-to-edge 16:9 cut-paper shapes, hand-painted acrylic tissue-paper textures, scissor-cut edges, and composition (never mention picture-frame borders or margins).
 - Keep styleNotes focused ONLY on paper textures, backdrops, lighting, and landscape motifs (do not repeat character anatomy in styleNotes).
-- If a Verified Canonical Fact Sheet is provided below, strictly honor its exact physical descriptions (species, silhouette, beak/feet/clothing colors, key props) across narrationText, translationText, characterBible, palette, and every visualPrompt—correcting any contradictions in the draft.
-- IMPORTANT for referenceMode: The Stage 2 Character Reference Sheet illustrates the story's primary iconic/transformed protagonist (for example, the Jingwei bird or the caterpillar). Set referenceMode to "style-only" for ANY scene where that primary reference-sheet protagonist does NOT explicitly appear in visualPrompt—including pre-transformation scenes (e.g., young Nüwa before transforming into the Jingwei bird, the egg before hatching), post-transformation scenes, or scenic/storm beats. Only set referenceMode to "full" when that main reference-sheet protagonist explicitly appears in visualPrompt.
+- If a Verified Canonical Fact Sheet is provided below, strictly honor its exact physical descriptions (species, anatomy, silhouette, color markings, attire, key props) across narrationText, translationText, characters, characterBible, palette, and every visualPrompt—correcting any contradictions in the draft.
+- Set referenceMode to "full" whenever characterIds is non-empty, and "style-only" whenever characterIds is empty ([]).
 - Suggest 5 cohesive painted tissue-paper color swatches and a gentle 30-second acoustic storybook chamber music prompt (instrumental only, no vocals).`;
 
   const promptBeforeGrounding = [
@@ -235,10 +246,38 @@ Break the provided story into as many poetic, visually distinct beats as needed 
         responseSchema: {
           type: Type.OBJECT,
           properties: {
+            characters: {
+              type: Type.ARRAY,
+              description:
+                'List of distinct recurring characters or distinct transformation forms so each receives its own dedicated cut-paper reference sheet.',
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: {
+                    type: Type.STRING,
+                    description: 'Short lowercase kebab-case identifier (e.g., "protagonist", "companion", "transformed-form").',
+                  },
+                  name: {
+                    type: Type.STRING,
+                    description: 'Concise display name for this character or form.',
+                  },
+                  role: {
+                    type: Type.STRING,
+                    description: 'Brief story role (e.g., "Main protagonist", "Supporting character", "Transformed form").',
+                  },
+                  description: {
+                    type: Type.STRING,
+                    description:
+                      'Detailed immutable cut-paper construction guide for THIS character alone (exact species/anatomy, proportions, apparent age, facial features, color markings, hair/surface features, attire, and signature props).',
+                  },
+                },
+                required: ['id', 'name', 'role', 'description'],
+              },
+            },
             characterBible: {
               type: Type.STRING,
               description:
-                'Detailed Eric Carle cut-paper character construction guide (shapes, colors, textures) to keep characters consistent across all scenes.',
+                'Combined Eric Carle cut-paper character construction guide summarizing all recurring characters.',
             },
             styleNotes: {
               type: Type.STRING,
@@ -248,6 +287,17 @@ Break the provided story into as many poetic, visually distinct beats as needed 
               type: Type.STRING,
               description:
                 'Instrumental 30-second gentle acoustic storybook chamber music prompt for Lyria (no vocals).',
+            },
+            musicCuePrompts: {
+              type: Type.OBJECT,
+              description:
+                'Three cohesive instrumental Lyria prompts sharing the same core storybook acoustic ensemble for warm/adventurous beats, somber/tense beats, and joyful/uplifting finale beats.',
+              properties: {
+                heroicWarm: { type: Type.STRING },
+                somberTense: { type: Type.STRING },
+                joyfulFinale: { type: Type.STRING },
+              },
+              required: ['heroicWarm', 'somberTense', 'joyfulFinale'],
             },
             palette: {
               type: Type.ARRAY,
@@ -281,10 +331,20 @@ Break the provided story into as many poetic, visually distinct beats as needed 
                     type: Type.STRING,
                     description: 'One of: daylight-paper, moonlit-indigo, warm-dusk',
                   },
+                  musicMood: {
+                    type: Type.STRING,
+                    description: 'One of: heroic-warm, somber-tense, joyful-finale',
+                  },
+                  characterIds: {
+                    type: Type.ARRAY,
+                    description:
+                      'Exact list of ids from the top-level "characters" array that visibly appear in this scene’s visualPrompt. Use [] for scenery/object-only beats.',
+                    items: { type: Type.STRING },
+                  },
                   referenceMode: {
                     type: Type.STRING,
                     description:
-                      'Use "style-only" for any pre-transformation scene (e.g. human Nüwa before becoming the Jingwei bird), post-transformation scene, or scenic beat where the primary reference-sheet character does NOT appear in visualPrompt. Use "full" ONLY when that primary character explicitly appears in visualPrompt.',
+                      'Use "full" when characterIds is non-empty, or "style-only" when characterIds is empty ([]).',
                   },
                   durationSec: { type: Type.INTEGER },
                 },
@@ -295,13 +355,23 @@ Break the provided story into as many poetic, visually distinct beats as needed 
                   'visualPrompt',
                   'motionPrompt',
                   'backgroundTone',
+                  'musicMood',
+                  'characterIds',
                   'referenceMode',
                   'durationSec',
                 ],
               },
             },
           },
-          required: ['characterBible', 'styleNotes', 'musicPrompt', 'palette', 'scenes'],
+          required: [
+            'characters',
+            'characterBible',
+            'styleNotes',
+            'musicPrompt',
+            'musicCuePrompts',
+            'palette',
+            'scenes',
+          ],
         },
       },
     })
@@ -313,6 +383,35 @@ Break the provided story into as many poetic, visually distinct beats as needed 
   }
   const parsed = JSON.parse(rawText);
 
+  const parsedCharacters: Array<{
+    id: string;
+    name: string;
+    role: string;
+    description: string;
+  }> = Array.isArray(parsed.characters)
+    ? parsed.characters
+        .filter((c: unknown) => Boolean(c && typeof c === 'object'))
+        .map(
+          (
+            c: { id?: string; name?: string; role?: string; description?: string },
+            idx: number
+          ) => {
+            const rawId = String(c.id || c.name || `character-${idx + 1}`)
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-|-$/g, '');
+            return {
+              id: rawId || `character-${idx + 1}`,
+              name: String(c.name || `Character ${idx + 1}`).trim(),
+              role: String(c.role || 'Story character').trim(),
+              description: String(c.description || '').trim(),
+            };
+          }
+        )
+    : [];
+
+  const validCharacterIds = new Set(parsedCharacters.map((c) => c.id));
+
   // Automatically enforce the 15s single-shot ceiling right in Stage 1 so beats never need manual splitting later
   const rawScenes: Array<{
     title: string;
@@ -321,20 +420,58 @@ Break the provided story into as many poetic, visually distinct beats as needed 
     visualPrompt: string;
     motionPrompt: string;
     backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+    musicMood?: SceneMusicMood;
+    characterIds?: string[];
     referenceMode?: ReferenceMode;
     durationSec: number;
-  }> = Array.isArray(parsed.scenes) ? parsed.scenes : [];
+  }> = Array.isArray(parsed.scenes)
+    ? parsed.scenes.map(
+        (scene: {
+          title: string;
+          narrationText: string;
+          translationText: string;
+          visualPrompt: string;
+          motionPrompt: string;
+          backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+          musicMood?: SceneMusicMood;
+          characterIds?: string[];
+          referenceMode?: ReferenceMode;
+          durationSec: number;
+        }) => {
+          const cleanIds = Array.isArray(scene.characterIds)
+            ? Array.from(
+                new Set(
+                  scene.characterIds
+                    .map((id) =>
+                      String(id || '')
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, '-')
+                        .replace(/^-|-$/g, '')
+                    )
+                    .filter((id) => validCharacterIds.has(id))
+                )
+              )
+            : [];
+          return {
+            ...scene,
+            characterIds: cleanIds,
+            referenceMode: cleanIds.length > 0 ? 'full' : 'style-only',
+          };
+        }
+      )
+    : [];
 
   const normalizedScenes: typeof rawScenes = [];
   for (const scene of rawScenes) {
     const estSec = estimateSpeechSecondsServer(scene.narrationText || '', params.language);
-    if (estSec > 14) {
+    if (estSec > 13.8) {
       try {
         const parts = Math.max(2, Math.min(5, Math.ceil(estSec / 10)));
         const split = await splitStoryBeat({
           storyTitle: params.title,
           language: params.language,
           characterBible: parsed.characterBible || '',
+          characters: parsedCharacters,
           targetParts: parts,
           scene: {
             title: scene.title,
@@ -346,6 +483,11 @@ Break the provided story into as many poetic, visually distinct beats as needed 
               scene.backgroundTone === 'moonlit-indigo' || scene.backgroundTone === 'warm-dusk'
                 ? scene.backgroundTone
                 : 'daylight-paper',
+            musicMood:
+              scene.musicMood === 'somber-tense' || scene.musicMood === 'joyful-finale'
+                ? scene.musicMood
+                : 'heroic-warm',
+            characterIds: scene.characterIds,
           },
         });
         normalizedScenes.push(...split.beats);
@@ -359,6 +501,7 @@ Break the provided story into as many poetic, visually distinct beats as needed 
 
   return {
     ...parsed,
+    characters: parsedCharacters,
     scenes: normalizedScenes,
     groundingNotes: verifiedFacts,
     groundingSources,
@@ -367,29 +510,196 @@ Break the provided story into as many poetic, visually distinct beats as needed 
   };
 }
 
+export async function extractStoryCast(params: {
+  storyTitle: string;
+  characterBible: string;
+  scenes: Array<{
+    id: string;
+    title: string;
+    narrationText: string;
+    visualPrompt: string;
+  }>;
+}) {
+  const scenesSummary = params.scenes
+    .map(
+      (s, i) =>
+        `Scene ${i + 1} (sceneId="${s.id}"): ${s.title}\n  Narration: ${s.narrationText}\n  Visual Prompt: ${s.visualPrompt}`
+    )
+    .join('\n\n');
+
+  const response = await withV1BetaFallback((ai) =>
+    ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Analyze this picture-book storyboard for "${params.storyTitle}" and extract its structured Cast List + exact per-scene character tagging so every recurring character or distinct transformation form receives its own dedicated Eric Carle cut-paper reference sheet.
+
+Existing Character Bible:
+${params.characterBible || '(none)'}
+
+Storyboard Scenes:
+${scenesSummary}
+
+Rules:
+- Create a separate character entry for EVERY distinct recurring character OR distinct transformation form (e.g., separate entries for different cast members, as well as separate entries for pre-transformation and post-transformation forms).
+- Give each character a concise kebab-case id, clear display name, brief role, and an immutable cut-paper construction description locking all defining visual anchors (species/anatomy, proportions, apparent age, facial features, hair/surface markings, exact colors, attire, and recurring props).
+- For EVERY scene in the input, output its exact sceneId and the exact array of characterIds that visibly appear in that scene's visualPrompt (or [] if no cast character visibly appears).`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            characters: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  name: { type: Type.STRING },
+                  role: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                },
+                required: ['id', 'name', 'role', 'description'],
+              },
+            },
+            sceneTags: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sceneId: { type: Type.STRING },
+                  characterIds: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                },
+                required: ['sceneId', 'characterIds'],
+              },
+            },
+          },
+          required: ['characters', 'sceneTags'],
+        },
+      },
+    })
+  );
+
+  const rawText = (response.text ?? '').trim();
+  if (!rawText) {
+    throw new Error('Could not extract cast list from storyboard.');
+  }
+  const parsed = JSON.parse(rawText);
+  const characters: Array<{ id: string; name: string; role: string; description: string }> =
+    Array.isArray(parsed.characters)
+      ? parsed.characters.map(
+          (
+            c: { id?: string; name?: string; role?: string; description?: string },
+            idx: number
+          ) => {
+            const cleanId = String(c.id || c.name || `character-${idx + 1}`)
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-|-$/g, '');
+            return {
+              id: cleanId || `character-${idx + 1}`,
+              name: String(c.name || `Character ${idx + 1}`).trim(),
+              role: String(c.role || 'Story character').trim(),
+              description: String(c.description || '').trim(),
+            };
+          }
+        )
+      : [];
+
+  const validIds = new Set(characters.map((c) => c.id));
+  const sceneTags: Record<string, string[]> = {};
+  if (Array.isArray(parsed.sceneTags)) {
+    for (const tag of parsed.sceneTags as Array<{ sceneId?: string; characterIds?: string[] }>) {
+      if (!tag?.sceneId) continue;
+      sceneTags[tag.sceneId] = Array.isArray(tag.characterIds)
+        ? Array.from(
+            new Set(
+              tag.characterIds
+                .map((id) =>
+                  String(id || '')
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '-')
+                    .replace(/^-|-$/g, '')
+                )
+                .filter((id) => validIds.has(id))
+            )
+          )
+        : [];
+    }
+  }
+
+  return { characters, sceneTags };
+}
+
 export async function generateStyleSheet(params: {
   title: string;
   styleProfile: StyleProfile;
   imageQuality: ImageQualityTier;
+  character?: {
+    id: string;
+    name: string;
+    role: string;
+    description: string;
+  };
+  styleAnchorImage?: string;
 }) {
   const model =
     params.imageQuality === 'high' ? 'gemini-nano-banana-2.1' : 'gemini-3.1-flash-lite-image';
 
-  const styleBlock = compileCarleStyleBlock(params.styleProfile);
-  const prompt = `Create a horizontal 16:9 picture-book character design & visual development reference sheet for "${params.title}" laid out cleanly on matte archival cream-white illustration paper.
-On the left: a clear front-facing head-and-shoulders portrait of the main protagonist locking exact facial features, apparent age, facial hair (or clean-shaven face), hairstyle, and skin/feather coloring.
-In the center: a full-body standing pose of the main protagonist with their exact outfit, companion creatures (if any), and signature props crafted as hand-painted acrylic tissue-paper cutouts.
+  const isDedicatedCharacter = Boolean(params.character && params.character.description.trim());
+  const styleBlock = compileCarleStyleBlock(params.styleProfile, {
+    includeCharacterBible: !isDedicatedCharacter,
+  });
+
+  const anchorData =
+    isDedicatedCharacter && params.styleAnchorImage
+      ? await resolveImageToInlineData(params.styleAnchorImage)
+      : null;
+
+  const prompt = isDedicatedCharacter
+    ? [
+        anchorData
+          ? 'PAPER CRAFT STYLE ANCHOR ONLY: The attached reference plate is from another cast member in the SAME picture book. Match ONLY its exact hand-painted acrylic tissue-paper texture, brushstroke weight, scissor-cut edge craft, and archival cream paper tone. Do NOT copy the attached character’s species, face, clothing, or silhouette—illustrate ONLY the new character described below.'
+          : '',
+        `Create a horizontal 16:9 picture-book character design & visual development reference sheet strictly for ONE character — "${params.character!.name}" (${params.character!.role}) from "${params.title}" — laid out cleanly on matte archival cream-white illustration paper.`,
+        `CHARACTER SPECIFICATION (STRICTLY ILLUSTRATE ONLY THIS CHARACTER): ${params.character!.description}`,
+        'On the left: a clear front-facing head-and-shoulders portrait of this exact character locking their exact head shape, facial features, apparent age, hair or surface markings, and exact color palette.',
+        'In the center: a full-body standing pose of this exact character with their exact proportions, silhouette, attire or body markings, and signature props crafted as hand-painted acrylic tissue-paper cutouts.',
+        'Along the right edge: five hand-painted rectangular acrylic tissue-paper texture swatches showing visible bristle strokes, sponge mottling, and comb-scraped paper grain matching the story palette.',
+        'STRICT RULE: Show ONLY this single character (NEVER include any other characters, secondary figures, or alternate transformation forms from the story). No text labels, no letters, no numbers, no borders, no frames.',
+        '',
+        styleBlock,
+      ]
+        .filter((line) => line !== undefined && (line === '' || line.trim().length > 0))
+        .join('\n')
+    : `Create a horizontal 16:9 picture-book character design & visual development reference sheet for "${params.title}" laid out cleanly on matte archival cream-white illustration paper.
+On the left: a clear front-facing head-and-shoulders portrait of the main protagonist locking exact head shape, facial features, apparent age, hair or surface markings, and exact color palette.
+In the center: a full-body standing pose of the main protagonist with their exact proportions, silhouette, attire or body markings, and signature props crafted as hand-painted acrylic tissue-paper cutouts.
 Along the right edge: five hand-painted rectangular acrylic tissue-paper texture swatches showing visible bristle strokes, sponge mottling, and comb-scraped paper grain matching the palette.
 No text labels, no letters, no numbers, no borders, no frames.
 
 ${styleBlock}`;
 
+  const parts: Array<
+    | { text: string }
+    | { inlineData: { data: string; mimeType: string } }
+  > = [];
+
+  if (anchorData) {
+    parts.push({
+      inlineData: {
+        data: anchorData.data,
+        mimeType: anchorData.mimeType,
+      },
+    });
+  }
+  parts.push({ text: prompt });
+
   const response = await withV1BetaFallback((ai) =>
     ai.models.generateContent({
       model,
-      contents: {
-        parts: [{ text: prompt }],
-      },
+      contents: { parts },
       config: {
         imageConfig: {
           aspectRatio: '16:9',
@@ -444,9 +754,9 @@ ${params.visualPrompt}
 Decision rules:
 - Set useCharacterReference to TRUE ONLY if the specific character(s) / form visibly depicted on the reference sheet (and described in the Character Bible) explicitly appear as subjects in the Current Scene Visual Prompt.
 - Set useCharacterReference to FALSE if the Current Scene Visual Prompt depicts:
-  1. Only landscapes, weather, ocean waves, buildings, or objects;
-  2. A pre-transformation form (e.g., human girl Nüwa before transforming into the Jingwei bird, or an egg before hatching into the caterpillar);
-  3. A post-transformation form (e.g., a cocoon, butterfly, or peach grove when the reference sheet shows the caterpillar or giant);
+  1. Only landscapes, weather, environments, buildings, or objects;
+  2. A pre-transformation form different from the character form shown on the reference sheet;
+  3. A post-transformation form different from the character form shown on the reference sheet;
   4. Different characters not depicted on the reference sheet.`,
     });
 
@@ -486,6 +796,13 @@ export async function generateSceneKeyframe(params: {
   backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
   styleProfile: StyleProfile;
   imageQuality: ImageQualityTier;
+  useCastMode?: boolean;
+  characterReferences?: Array<{
+    id: string;
+    name: string;
+    description: string;
+    image?: string;
+  }>;
   referenceSheetImage?: string;
   previousKeyframeImage?: string;
   referenceMode?: ReferenceMode;
@@ -493,95 +810,190 @@ export async function generateSceneKeyframe(params: {
   const model =
     params.imageQuality === 'high' ? 'gemini-nano-banana-2.1' : 'gemini-3.1-flash-lite-image';
 
-  const requestedMode: ReferenceMode =
-    params.referenceMode === 'full' || params.referenceMode === 'style-only'
-      ? params.referenceMode
-      : 'auto';
-
-  const candidateRefData =
-    requestedMode !== 'style-only' && params.referenceSheetImage
-      ? await resolveImageToInlineData(params.referenceSheetImage)
-      : null;
-
-  const resolvedReferenceMode: 'full' | 'style-only' =
-    requestedMode === 'auto'
-      ? await decideReferenceMode({
-          visualPrompt: params.visualPrompt,
-          characterBible: params.styleProfile?.characterBible || '',
-          refData: candidateRefData,
-        })
-      : requestedMode;
-
-  const isStyleOnly = resolvedReferenceMode === 'style-only';
-
-  const prevKeyframeData =
-    !isStyleOnly && params.previousKeyframeImage
-      ? await resolveImageToInlineData(params.previousKeyframeImage)
-      : null;
-
   const backdropCue =
     params.backgroundTone === 'moonlit-indigo'
-      ? 'Use a deep hand-painted midnight indigo and Prussian blue mottled tissue-paper sky backdrop.'
+      ? 'Edge-to-edge full-bleed deep hand-painted midnight indigo and Prussian blue mottled tissue-paper sky extending completely to all four frame borders (NEVER paint a white or cream picture-frame border or margin around the dark sky).'
       : params.backgroundTone === 'warm-dusk'
-        ? 'Use warm translucent bands of amber, apricot, and rose painted tissue paper across archival cream board.'
-        : 'Use a clean, bright matte archival cream-white paper background with generous open margin space.';
-
-  const styleBlock = compileCarleStyleBlock(params.styleProfile, {
-    includeCharacterBible: !isStyleOnly,
-  });
-  const refData = isStyleOnly ? null : candidateRefData;
+        ? 'Edge-to-edge full-bleed warm translucent bands of amber, apricot, and rose painted tissue paper extending completely to all four frame borders (NEVER draw a picture-frame margin or blank cutout box).'
+        : 'Edge-to-edge full-bleed bright matte archival cream-white paper background extending evenly across 100% of the 16:9 canvas with zero borders, frames, or rectangular cutout voids.';
 
   const parts: Array<
     | { text: string }
     | { inlineData: { data: string; mimeType: string } }
   > = [];
 
-  if (refData) {
-    parts.push({
-      inlineData: {
-        data: refData.data,
-        mimeType: refData.mimeType,
-      },
+  let resolvedReferenceMode: 'full' | 'style-only' = 'full';
+  let prompt = '';
+
+  if (params.useCastMode) {
+    // Dedicated per-character reference sheet pipeline:
+    // Attach ONLY the reference sheets & construction descriptions of characters tagged on this scene!
+    const taggedChars = Array.isArray(params.characterReferences) ? params.characterReferences : [];
+    const hasTaggedCast = taggedChars.length > 0;
+    resolvedReferenceMode = hasTaggedCast ? 'full' : 'style-only';
+
+    const attachedSheetDescriptions: string[] = [];
+    let imageCounter = 0;
+
+    for (const charRef of taggedChars) {
+      if (charRef.image) {
+        const resolved = await resolveImageToInlineData(charRef.image);
+        if (resolved) {
+          imageCounter += 1;
+          parts.push({
+            inlineData: {
+              data: resolved.data,
+              mimeType: resolved.mimeType,
+            },
+          });
+          attachedSheetDescriptions.push(
+            `Attached Image ${imageCounter} is the dedicated Stage 2 Character Reference Sheet for "${charRef.name}".`
+          );
+        }
+      }
+    }
+
+    const prevKeyframeData = params.previousKeyframeImage
+      ? await resolveImageToInlineData(params.previousKeyframeImage)
+      : null;
+
+    let prevImageIndex: number | null = null;
+    if (prevKeyframeData) {
+      imageCounter += 1;
+      prevImageIndex = imageCounter;
+      parts.push({
+        inlineData: {
+          data: prevKeyframeData.data,
+          mimeType: prevKeyframeData.mimeType,
+        },
+      });
+    }
+
+    const styleBlock = compileCarleStyleBlock(params.styleProfile, {
+      includeCharacterBible: false,
     });
-  }
 
-  if (prevKeyframeData) {
-    parts.push({
-      inlineData: {
-        data: prevKeyframeData.data,
-        mimeType: prevKeyframeData.mimeType,
-      },
+    const castLockLines = hasTaggedCast
+      ? [
+          'ACTIVE SCENE CAST SPECIFICATIONS (STRICTLY LOCK THESE CHARACTERS ONLY):',
+          ...taggedChars.map((c) => `- ${c.name}: ${c.description}`),
+        ].join('\n')
+      : '';
+
+    const referenceInstruction = hasTaggedCast
+      ? [
+          attachedSheetDescriptions.length > 0
+            ? `STRICT PER-CHARACTER IDENTITY LOCK: ${attachedSheetDescriptions.join(' ')} Every tagged subject MUST match their dedicated reference sheet exactly: preserve their exact species/anatomy, proportions, apparent age, facial structure, surface markings/colors, hair or headwear, attire, and signature props without drifting or inventing unmentioned features.`
+            : 'STRICT PER-CHARACTER IDENTITY LOCK: Follow the exact Active Scene Cast Specifications below for every tagged subject’s anatomy, proportions, apparent age, facial features, markings/colors, attire, and props.',
+          prevImageIndex !== null
+            ? `Attached Image ${prevImageIndex} is an earlier scene frame from this exact same film featuring overlapping cast/craft. Match its painted tissue-paper brushwork, color harmony, and character likeness while staging the NEW camera composition and action described below.`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : prevImageIndex !== null
+        ? `SCENERY-ONLY PAPER CRAFT CONTINUITY: Attached Image ${prevImageIndex} is a reference frame for painted tissue-paper texture and color craft ONLY. This scene has NO cast characters — do NOT copy or insert any characters or creatures from the attached frame.`
+        : '';
+
+    const castingRule = hasTaggedCast
+      ? `STRICT SUBJECT CASTING RULE: Illustrate ONLY the tagged cast character(s) (${taggedChars.map((c) => c.name).join(', ')}) and environment described in "Scene composition" below. NEVER introduce any untagged characters, creatures, or alternate transformation forms from other scenes.`
+      : 'STRICT SUBJECT CASTING RULE (SCENERY ONLY): Illustrate ONLY the landscape, weather, objects, or natural setting explicitly described in "Scene composition" below. Do NOT introduce any characters or creatures.';
+
+    const sceneHeader = hasTaggedCast
+      ? `Illustrate a full-bleed edge-to-edge 16:9 storybook scene from "${params.storyTitle}" — "${params.sceneTitle}" filling 100% of the canvas with no borders or margins.`
+      : `Illustrate a full-bleed edge-to-edge 16:9 storybook scenery plate titled "${params.sceneTitle}" filling 100% of the canvas with no borders or margins.`;
+
+    prompt = [
+      referenceInstruction,
+      castingRule,
+      castLockLines,
+      sceneHeader,
+      `Scene composition: ${params.visualPrompt}`,
+      `Backdrop guidance: ${backdropCue}`,
+      '',
+      styleBlock,
+    ]
+      .filter((line) => line !== undefined && (line === '' || line.trim().length > 0))
+      .join('\n');
+  } else {
+    // Legacy single-sheet pipeline fallback for older saved projects without structured characters[]
+    const requestedMode: ReferenceMode =
+      params.referenceMode === 'full' || params.referenceMode === 'style-only'
+        ? params.referenceMode
+        : 'auto';
+
+    const candidateRefData =
+      requestedMode !== 'style-only' && params.referenceSheetImage
+        ? await resolveImageToInlineData(params.referenceSheetImage)
+        : null;
+
+    resolvedReferenceMode =
+      requestedMode === 'auto'
+        ? await decideReferenceMode({
+            visualPrompt: params.visualPrompt,
+            characterBible: params.styleProfile?.characterBible || '',
+            refData: candidateRefData,
+          })
+        : requestedMode;
+
+    const isStyleOnly = resolvedReferenceMode === 'style-only';
+
+    const prevKeyframeData = params.previousKeyframeImage
+      ? await resolveImageToInlineData(params.previousKeyframeImage)
+      : null;
+
+    const styleBlock = compileCarleStyleBlock(params.styleProfile, {
+      includeCharacterBible: !isStyleOnly,
     });
+    const refData = isStyleOnly ? null : candidateRefData;
+
+    if (refData) {
+      parts.push({
+        inlineData: {
+          data: refData.data,
+          mimeType: refData.mimeType,
+        },
+      });
+    }
+
+    if (prevKeyframeData) {
+      parts.push({
+        inlineData: {
+          data: prevKeyframeData.data,
+          mimeType: prevKeyframeData.mimeType,
+        },
+      });
+    }
+
+    const referenceInstruction =
+      refData && prevKeyframeData
+        ? 'STRICT CHARACTER IDENTITY & CONTINUITY LOCK: Attached Image 1 is the Master Character Reference Sheet and Attached Image 2 is an earlier scene frame from this exact same film. Every recurring subject MUST remain identical across both images: preserve their exact species/anatomy, proportions, apparent age, facial structure, surface markings/colors, hair or headwear, attire, and signature props without drifting or inventing unmentioned features. Maintain visual palette and tissue-paper craft continuity with Image 2 while staging the NEW camera composition and action described below.'
+        : refData
+          ? 'STRICT CHARACTER IDENTITY LOCK: Use the attached Master Character Reference Sheet to preserve the exact anatomy, proportions, apparent age, facial features, surface markings/colors, attire, props, and painted tissue-paper texture for every subject explicitly named in "Scene composition" below.'
+          : prevKeyframeData
+            ? 'STRICT VISUAL & CHARACTER CONTINUITY LOCK: Attached is an earlier scene frame from this exact same film. Any recurring character appearing in BOTH the attached frame and "Scene composition" below MUST remain identical—strictly preserve their exact anatomy, apparent age, facial features, hair/markings, color palette, and attire while staging the NEW camera composition, lighting, and action described below. Do NOT copy characters from the attached frame if they are NOT mentioned in "Scene composition".'
+            : '';
+
+    const castingRule = isStyleOnly
+      ? 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, figures, and objects explicitly described in "Scene composition" below. Do NOT introduce any unmentioned characters or creatures.'
+      : 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, creatures, and objects explicitly mentioned in "Scene composition" below. NEVER copy or insert unmentioned extra figures from the reference images.';
+
+    const sceneHeader = isStyleOnly
+      ? `Illustrate a full-bleed edge-to-edge 16:9 storybook scene titled "${params.sceneTitle}" filling 100% of the canvas with no borders or margins.`
+      : `Illustrate a full-bleed edge-to-edge 16:9 storybook scene from "${params.storyTitle}" — "${params.sceneTitle}" filling 100% of the canvas with no borders or margins.`;
+
+    prompt = [
+      referenceInstruction,
+      castingRule,
+      sceneHeader,
+      `Scene composition: ${params.visualPrompt}`,
+      `Backdrop guidance: ${backdropCue}`,
+      '',
+      styleBlock,
+    ]
+      .filter((line) => line !== undefined && (line === '' || line.trim().length > 0))
+      .join('\n');
   }
-
-  const referenceInstruction =
-    refData && prevKeyframeData
-      ? 'STRICT CHARACTER IDENTITY & CONTINUITY LOCK: Attached Image 1 is the Master Character Reference Sheet and Attached Image 2 is the immediately preceding scene frame from this exact same film. The protagonist MUST be the EXACT SAME PERSON/CREATURE across both images: preserve the exact same apparent age, facial structure, facial hair (or clean-shaven face — NEVER add or remove a mustache, goatee, beard, or stubble, and NEVER age the character or add gaunt wrinkles), exact hairstyle, exact skin/feather tones, exact clothing/tunic, and exact companion creatures/props. Maintain visual palette and tissue-paper craft continuity with Image 2 while staging the NEW camera composition and action described below.'
-      : refData
-        ? 'STRICT CHARACTER IDENTITY LOCK: Use the attached Master Character Reference Sheet to preserve the EXACT SAME protagonist face, apparent age, facial hair (or clean-shaven face — NEVER add or remove beards/mustaches/stubble or age the character), hairstyle, outfit, companion creatures, and painted tissue-paper texture for every character explicitly named in "Scene composition" below.'
-        : prevKeyframeData
-          ? 'STRICT VISUAL CONTINUITY LOCK: Attached is the immediately preceding scene frame from this exact same film. Keep the EXACT SAME protagonist face, age, facial hair, hairstyle, clothing, companion creatures, and tissue-paper craft while staging the NEW camera composition and action described below.'
-          : '';
-
-  const castingRule = isStyleOnly
-    ? 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, figures, and objects explicitly described in "Scene composition" below. Do NOT introduce any unmentioned characters, animals, birds, or creatures.'
-    : 'STRICT SUBJECT CASTING RULE: Illustrate ONLY the characters, creatures, and objects explicitly mentioned in "Scene composition" below. NEVER copy or insert unmentioned extra figures from the reference images.';
-
-  const sceneHeader = isStyleOnly
-    ? `Illustrate a full-bleed 16:9 storybook scene titled "${params.sceneTitle}".`
-    : `Illustrate a full-bleed 16:9 storybook scene from "${params.storyTitle}" — "${params.sceneTitle}".`;
-
-  const prompt = [
-    referenceInstruction,
-    castingRule,
-    sceneHeader,
-    `Scene composition: ${params.visualPrompt}`,
-    `Backdrop guidance: ${backdropCue}`,
-    '',
-    styleBlock,
-  ]
-    .filter((line) => line !== undefined && (line === '' || line.trim().length > 0))
-    .join('\n');
 
   parts.push({ text: prompt });
 
@@ -627,6 +1039,7 @@ export async function splitStoryBeat(params: {
   storyTitle: string;
   language: StoryLanguage;
   characterBible: string;
+  characters?: Array<{ id: string; name: string; role: string; description: string }>;
   targetParts?: number;
   scene: {
     title: string;
@@ -635,9 +1048,15 @@ export async function splitStoryBeat(params: {
     visualPrompt: string;
     motionPrompt: string;
     backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+    musicMood?: SceneMusicMood;
+    characterIds?: string[];
   };
 }) {
   const partsCount = Math.max(2, Math.min(6, Math.round(Number(params.targetParts) || 2)));
+  const castRoster =
+    params.characters && params.characters.length > 0
+      ? params.characters.map((c) => `- ${c.id} (${c.name}): ${c.description}`).join('\n')
+      : '';
 
   const response = await withV1BetaFallback((ai) =>
     ai.models.generateContent({
@@ -650,13 +1069,19 @@ Original Translation: ${params.scene.translationText || '(none)'}
 Original Visual Prompt: ${params.scene.visualPrompt}
 Original Motion Prompt: ${params.scene.motionPrompt}
 Original Backdrop Tone: ${params.scene.backgroundTone}
+Original Music Mood: ${params.scene.musicMood || 'heroic-warm'}
+Original Scene Cast IDs: ${JSON.stringify(params.scene.characterIds ?? [])}
 Character Bible: ${params.characterBible}
+${castRoster ? `Available Cast IDs:\n${castRoster}` : ''}
 
 Rules:
 - Split the narration cleanly into ${partsCount} balanced segments at natural sentence, clause, or breath boundaries without dropping story meaning.
-- Give each beat a complementary camera framing/composition (e.g., establishing wide shot -> closer detail -> next visual action) in Eric Carle hand-painted acrylic tissue-paper collage style so the cut between beats feels like turning a storybook page.
-- Set referenceMode to "style-only" if the primary reference-sheet character does NOT explicitly appear in that beat's visualPrompt, or "full" if they explicitly appear.
-- Provide matching translationText, visualPrompt, motionPrompt, backgroundTone, referenceMode, and realistic durationSec (5–11) for all ${partsCount} beats.`,
+- Give each beat a complementary full-bleed edge-to-edge 16:9 camera framing/composition (no picture frames or borders) in Eric Carle hand-painted acrylic tissue-paper collage style so the cut between beats feels like turning a storybook page.
+- CRITICAL KEYFRAME-TO-MOTION START-STATE LOCK: Every beat's visualPrompt MUST depict the exact START pose/state of its Start -> Middle -> End motionPrompt—NEVER the Middle or End outcome!
+- Set characterIds on each split beat to the exact subset of available cast IDs who visibly appear in that beat's visualPrompt (or [] if none).
+- Set referenceMode to "full" if characterIds is non-empty (or the primary character appears), otherwise "style-only".
+- Set musicMood ("heroic-warm" | "somber-tense" | "joyful-finale") to fit each beat's exact emotional tone.
+- Provide matching translationText, visualPrompt, motionPrompt, backgroundTone, musicMood, characterIds, referenceMode, and realistic durationSec (5–11) for all ${partsCount} beats.`,
       config: {
         responseMimeType: 'application/json',
         responseSchema: {
@@ -676,6 +1101,14 @@ Rules:
                     type: Type.STRING,
                     description: 'One of: daylight-paper, moonlit-indigo, warm-dusk',
                   },
+                  musicMood: {
+                    type: Type.STRING,
+                    description: 'One of: heroic-warm, somber-tense, joyful-finale',
+                  },
+                  characterIds: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
                   referenceMode: {
                     type: Type.STRING,
                     description: 'One of: full, style-only, auto',
@@ -689,6 +1122,8 @@ Rules:
                   'visualPrompt',
                   'motionPrompt',
                   'backgroundTone',
+                  'musicMood',
+                  'characterIds',
                   'referenceMode',
                   'durationSec',
                 ],
@@ -709,7 +1144,42 @@ Rules:
   if (!Array.isArray(parsed?.beats) || parsed.beats.length < 2) {
     throw new Error('Could not split this beat into shot-sized scenes.');
   }
-  return { beats: parsed.beats.slice(0, partsCount) };
+  const validIds = new Set((params.characters ?? []).map((c) => c.id));
+  const cleanedBeats = parsed.beats.slice(0, partsCount).map(
+    (b: {
+      title: string;
+      narrationText: string;
+      translationText: string;
+      visualPrompt: string;
+      motionPrompt: string;
+      backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+      musicMood?: SceneMusicMood;
+      characterIds?: string[];
+      referenceMode?: ReferenceMode;
+      durationSec: number;
+    }) => {
+      const normalizedIds =
+        validIds.size > 0
+          ? Array.from(
+              new Set(
+                (Array.isArray(b.characterIds) ? b.characterIds : params.scene.characterIds ?? [])
+                  .map((id) =>
+                    String(id || '')
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, '-')
+                      .replace(/^-|-$/g, '')
+                  )
+                  .filter((id) => validIds.has(id))
+              )
+            )
+          : undefined;
+      return {
+        ...b,
+        ...(normalizedIds !== undefined ? { characterIds: normalizedIds } : {}),
+      };
+    }
+  );
+  return { beats: cleanedBeats };
 }
 
 export function normalizeOmniDurationSec(input: unknown): number {
@@ -767,6 +1237,12 @@ export async function generateSceneVideo(params: {
   translationText?: string;
   language?: StoryLanguage;
   styleProfile: StyleProfile;
+  characterReferences?: Array<{
+    id: string;
+    name: string;
+    description: string;
+    image?: string;
+  }>;
   durationSec: number;
 }) {
   const ai = getAiClient('v1beta');
@@ -778,42 +1254,89 @@ export async function generateSceneVideo(params: {
   const safeDurationSec = normalizeOmniDurationSec(params.durationSec);
   const cleanNarration = (params.narrationText || '').trim();
   const cleanTranslation = (params.translationText || '').trim();
-  const narrativeContextLine =
+  const visualBeatContext =
     params.language === 'zh'
-      ? cleanTranslation && cleanNarration
-        ? `Spoken voiceover narrative for this beat (act out this physical event clearly through character & environment animation—NEVER draw text, letters, subtitles, or speech bubbles on screen): "${cleanTranslation}" (original Mandarin narration: "${cleanNarration}")`
-        : cleanNarration
-          ? `Spoken voiceover narrative for this beat (act out this physical event clearly through character & environment animation—NEVER draw text, letters, or subtitles on screen): "${cleanNarration}"`
-          : ''
-      : cleanNarration
-        ? `Spoken voiceover narrative for this beat (act out this physical event clearly through character & environment animation—NEVER draw text, letters, subtitles, or speech bubbles on screen): "${cleanNarration}"`
+      ? cleanTranslation || cleanNarration
+      : cleanNarration || cleanTranslation;
+  const narrativeContextLine = visualBeatContext
+    ? `Story beat visual context (act out this physical moment purely through visual animation — NEVER generate spoken voiceover, narration, speech, or on-screen text/subtitles; the voiceover is recorded separately): "${visualBeatContext}"`
+    : 'AUDIO & TEXT RULE: Generate purely visual animation with no spoken voiceover, dialogue, narration, or on-screen text/subtitles (the voiceover is recorded separately).';
+
+  // Attach tagged Stage 2 character model sheets (up to 4, keeping total <= 5 within Omni Flash's 6-image limit)
+  const activeRefs = (params.characterReferences || []).slice(0, 4);
+  const inputParts: Array<
+    | { type: 'image'; mime_type: string; data: string }
+    | { type: 'text'; text: string }
+  > = [
+    {
+      type: 'image',
+      mime_type: keyframeData.mimeType,
+      data: keyframeData.data,
+    },
+  ];
+
+  const sheetImageRoleLines: string[] = [];
+  let nextImageIndex = 2;
+  for (const ref of activeRefs) {
+    if (!ref.image) continue;
+    const sheetData = await resolveImageToInlineData(ref.image);
+    if (!sheetData) continue;
+    inputParts.push({
+      type: 'image',
+      mime_type: sheetData.mimeType,
+      data: sheetData.data,
+    });
+    sheetImageRoleLines.push(
+      `- Image ${nextImageIndex}: Character Model Reference Sheet for "${ref.name}" (identity reference ONLY — match this subject's exact anatomy, proportions, colors, surface markings, facial features, attire, and cut-paper silhouette across every angle and pose).`
+    );
+    nextImageIndex += 1;
+  }
+
+  const imageRolesBlock =
+    sheetImageRoleLines.length > 0
+      ? [
+          'IMAGE ROLES (CRITICAL — DO NOT INTERPOLATE TO REFERENCE SHEETS):',
+          '- Image 1: The EXACT opening frame (Frame 0) of this continuous full-bleed 16:9 animated shot. Stay inside Image 1’s painted scene, environment, and lighting for the entire clip.',
+          ...sheetImageRoleLines,
+          '- NEVER cut to, fade into, interpolate toward, or morph the background into the blank cream paper layout or turnaround sheet of Image 2+. Use Image 2+ strictly to keep each subject’s design 100% faithful while moving inside Image 1’s world.',
+        ].join('\n')
+      : '';
+
+  const characterSpecsBlock =
+    activeRefs.length > 0
+      ? [
+          'ACTIVE CHARACTER MODEL SPECIFICATIONS (LOCK EVERY DETAIL ACROSS THE ENTIRE CLIP):',
+          ...activeRefs.map(
+            (ref) =>
+              `- ${ref.name}: ${(ref.description || '').trim() || 'Match exact visual design from Image 1 and its Character Model Sheet.'}`
+          ),
+        ].join('\n')
+      : params.visualPrompt
+        ? `Scene visual grounding (preserve exact character & prop design from Frame 0): ${params.visualPrompt}`
         : '';
 
   const compiledPrompt = [
-    `Animate this exact hand-painted acrylic tissue-paper collage illustration as ONE continuous, lively ${safeDurationSec}-second animated 2D paper-cutout film shot in the handcrafted stop-motion spirit of the 1993 animated adaptation of "The Very Hungry Caterpillar".`,
+    `Animate Image 1 (this exact hand-painted acrylic tissue-paper collage illustration) as ONE continuous, lively ${safeDurationSec}-second animated 2D paper-cutout film shot in the handcrafted stop-motion spirit of classic 2D Eric Carle cut-paper animation.`,
+    imageRolesBlock,
+    characterSpecsBlock,
     narrativeContextLine,
     `Primary physical action choreography: ${params.motionPrompt}`,
-    `DYNAMIC ARTICULATION REQUIREMENT (CRITICAL): Bring the cut-paper characters and environment genuinely alive across the full ${safeDurationSec} seconds! Articulate jointed paper limbs, body posture, leaning/striding/bending, head turns, facial expression shifts, flapping wings, swaying hair/cloth/snakes, rushing painted river waves, pulsing sun rays, and drifting sky paper layers so the action visibly progresses from Start -> Middle -> End. STRICTLY FORBIDDEN: Do NOT merely pan, zoom, or slide a frozen still image! Do NOT freeze the character in place, do NOT snap back to the opening pose, do NOT loop, and do NOT cut to a different scene.`,
-    'IDENTITY & STYLE LOCK: Keep the EXACT SAME character face, age, facial hair (or clean-shaven face — NEVER invent beards/mustaches mid-shot), outfit, scissor-cut paper edges, painted acrylic brushstrokes, and flat 2D picture-book collage craft from the starting frame. Never morph into 3D CGI, never add text, captions, or watermarks.',
+    `DYNAMIC ARTICULATION REQUIREMENT (CRITICAL): Bring the cut-paper subjects and environment genuinely alive across the full ${safeDurationSec} seconds! Articulate jointed paper body parts, posture, gestures, head turns, facial expressions, and moving environmental paper layers appropriate to this scene so the action visibly progresses from Start -> Middle -> End. STRICTLY FORBIDDEN: Do NOT merely pan, zoom, or slide a frozen still image! Do NOT freeze subjects in place, do NOT snap back to the opening pose, do NOT loop, and do NOT cut to a different scene.`,
+    'STRICT IDENTITY & FORM CONSISTENCY ACROSS MOTION: Throughout every movement, pose change, angle shift, or direction reversal (including 180° turns), preserve 100% of each subject’s exact species, anatomy, proportions, apparent age, silhouette, facial features, color palette, surface markings, attire, and props from Image 1 and their Character Model Sheet. NEVER morph a character or creature into a different species, archetype, or altered appearance mid-shot, NEVER shift defining colors or markings during turns, NEVER switch to 3D CGI, and NEVER add text, captions, or watermarks.',
   ]
     .filter(Boolean)
     .join('\n');
+
+  inputParts.push({
+    type: 'text',
+    text: compiledPrompt,
+  });
 
   const interaction = await ai.interactions.create(
     {
       model: 'gemini-omni-1.2-flash',
       api_version: 'v1beta',
-      input: [
-        {
-          type: 'image',
-          mime_type: keyframeData.mimeType,
-          data: keyframeData.data,
-        },
-        {
-          type: 'text',
-          text: compiledPrompt,
-        },
-      ],
+      input: inputParts,
       background: false,
       store: false,
       stream: false,
@@ -841,14 +1364,28 @@ export async function generateSceneNarration(params: {
   text: string;
   language: StoryLanguage;
   voiceName: VoiceName;
+  mood?: SceneMusicMood;
 }) {
   const safeVoices: VoiceName[] = ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'];
   const chosenVoice = safeVoices.includes(params.voiceName) ? params.voiceName : 'Kore';
 
+  const mood: SceneMusicMood =
+    params.mood === 'somber-tense' || params.mood === 'joyful-finale'
+      ? params.mood
+      : 'heroic-warm';
+
   const styleCue =
     params.language === 'zh'
-      ? 'Warm, expressive, naturally paced Mandarin Chinese children’s picture-book storyteller with clear articulation and gentle storybook cadence'
-      : 'Warm, expressive, naturally paced children’s picture-book narrator in the classic animated film style, clear and engaging';
+      ? mood === 'somber-tense'
+        ? 'Gentle, hushed, empathetic Mandarin Chinese picture-book storyteller speaking with slightly slower, tender dramatic weight and clear articulation'
+        : mood === 'joyful-finale'
+          ? 'Warm, uplifted, radiant Mandarin Chinese picture-book storyteller with a gentle, hopeful closing cadence and clear articulation'
+          : 'Warm, expressive, naturally paced Mandarin Chinese children’s picture-book storyteller with clear articulation and lively storybook cadence'
+      : mood === 'somber-tense'
+        ? 'Gentle, hushed, empathetic children’s picture-book narrator speaking slightly slower with tender dramatic weight and calm clarity'
+        : mood === 'joyful-finale'
+          ? 'Warm, uplifted, radiant children’s picture-book narrator in the classic animated film style with a hopeful, smiling closing cadence'
+          : 'Warm, expressive, naturally paced children’s picture-book narrator in the classic animated film style, clear and engaging';
 
   const response = await withV1BetaFallback((ai) =>
     ai.models.generateContent({
@@ -888,12 +1425,22 @@ export async function generateSceneNarration(params: {
   };
 }
 
-export async function generateAcousticMusic(params: { musicPrompt: string }) {
+export async function generateAcousticMusic(params: {
+  musicPrompt: string;
+  mood?: SceneMusicMood;
+}) {
   const ai = getAiClient('v1beta');
+
+  const moodGuidance =
+    params.mood === 'somber-tense'
+      ? 'Strictly instrumental acoustic chamber arrangement, hushed tender minor-key phrasing, slow reflective pulse, poignant and restrained beneath voice narration, no bouncy percussion, no singing or vocals.'
+      : params.mood === 'joyful-finale'
+        ? 'Strictly instrumental acoustic chamber arrangement, warm blooming major-key resolution, uplifting gentle glow suitable beneath voice narration, no singing or vocals.'
+        : 'Strictly instrumental acoustic chamber arrangement, soft storybook dynamics suitable beneath voice narration, no singing or vocals.';
 
   const stream = await ai.models.generateContentStream({
     model: 'lyria-3-clip-preview',
-    contents: `${params.musicPrompt} Strictly instrumental acoustic chamber arrangement, soft storybook dynamics suitable beneath voice narration, no singing or vocals.`,
+    contents: `${params.musicPrompt} ${moodGuidance}`,
   });
 
   const audioChunks: Buffer[] = [];

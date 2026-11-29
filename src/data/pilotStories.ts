@@ -39,11 +39,46 @@ export function createInitialPilotProjects(): StoryProject[] {
           { name: 'Plum Violet', hex: '#7A3E82', usage: 'Antennae, fruit shadows, and wing ornaments' },
         ],
         styleNotes:
-          'Preserve crisp white archival board margins in daylight scenes, bold sponge-stamped acrylic grain, translucent overlapping tissue strips, and clean punched circular holes in fruit cutouts.',
+          'Preserve clean edge-to-edge full-bleed archival cream paper in daylight scenes, bold sponge-stamped acrylic grain, translucent overlapping tissue strips, and clean punched circular holes in fruit cutouts.',
       },
+      characters: [
+        {
+          id: 'caterpillar',
+          name: 'The Hungry Caterpillar',
+          role: 'Main protagonist',
+          description:
+            'A cheerful segmented caterpillar made from overlapping oval cutouts of hand-painted emerald, lime, and moss green acrylic tissue paper with subtle yellow sponge dots, six tiny black cutout feet, a bright crimson-red circular head, yellow-rimmed emerald oval eyes, a tiny green nose dot, and two slender purple paper antennae.',
+          referenceSheetStatus: 'idle',
+        },
+        {
+          id: 'butterfly',
+          name: 'Painted Butterfly',
+          role: 'Transformed finale form',
+          description:
+            'A magnificent symmetrical giant butterfly with expansive wings assembled from dozens of vibrant overlapping acrylic tissue-paper cutouts in vermilion, turquoise, cadmium yellow, magenta, indigo, and emerald with visible brushstrokes and scalloped scissor-cut edges.',
+          referenceSheetStatus: 'idle',
+        },
+      ],
       referenceSheetStatus: 'idle',
       musicPrompt:
         'Gentle acoustic children storybook chamber score inspired by The Very Hungry Caterpillar animated film, playful wooden glockenspiel, soft pizzicato strings, warm clarinet melody, light rhythmic charm, no vocals, 30 seconds loopable.',
+      musicCues: {
+        'heroic-warm': {
+          prompt:
+            'Gentle acoustic children storybook chamber score with playful wooden glockenspiel, soft pizzicato strings, and warm clarinet melody, light curious charm, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+        'somber-tense': {
+          prompt:
+            'Quiet, hushed evening storybook chamber variation with gentle solo clarinet, warm muted cello lullaby pulse, and soft harp harmonics for moonlit rest and cocoon slumber, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+        'joyful-finale': {
+          prompt:
+            'Radiant, blooming storybook acoustic chamber finale with soaring warm flute, shimmering glockenspiel arpeggios, and bright gentle strings celebrating the butterfly unfolding its wings, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+      },
       musicStatus: 'idle',
       musicVolume: 0.28,
       captionMode: 'bilingual',
@@ -60,6 +95,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout stop-motion animation: the broad green leaf sways delicately in a soft night breeze while tiny painted paper stars twinkle and the little egg gently shimmers.',
           backgroundTone: 'moonlit-indigo',
+          musicMood: 'somber-tense',
+          characterIds: [],
           referenceMode: 'style-only',
           durationSec: 6,
           keyframeImage: PILOT_COVER_PATHS.caterpillar,
@@ -79,6 +116,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout stop-motion: radiating painted sunbeams slowly rotate like cut paper strips while the tiny caterpillar arches its segmented green body and wiggles its purple antennae.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'heroic-warm',
+          characterIds: ['caterpillar'],
           referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -97,6 +136,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Playful 2D paper-cutout stop-motion animation: the caterpillar inches steadily from left to right across the white page, popping its red head through the circular apple hole while cut-paper leaves bounce softly.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'heroic-warm',
+          characterIds: ['caterpillar'],
           referenceMode: 'full',
           durationSec: 7,
           keyframeStatus: 'idle',
@@ -115,6 +156,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Calm 2D paper-cutout animation: the textured brown cocoon gently sways beneath the painted paper branch while subtle sunlight dapples shift softly across the cream paper background.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'somber-tense',
+          characterIds: [],
           referenceMode: 'style-only',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -133,7 +176,9 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Graceful 2D tissue-paper cutout animation: the magnificent colorful butterfly slowly opens and flutters its layered painted paper wings upward across the bright cream-white page.',
           backgroundTone: 'daylight-paper',
-          referenceMode: 'style-only',
+          musicMood: 'joyful-finale',
+          characterIds: ['butterfly'],
+          referenceMode: 'full',
           durationSec: 7,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -172,9 +217,52 @@ export function createInitialPilotProjects(): StoryProject[] {
         styleNotes:
           'Keep the tone charming and storybook-friendly rather than scary, using tall layered triangular painted-paper pines, translucent yellow tissue sunbeams, and crisp matte cream-white negative space.',
       },
+      characters: [
+        {
+          id: 'red-riding-hood',
+          name: 'Little Red Riding Hood',
+          role: 'Main protagonist',
+          description:
+            'Cheerful 8-year-old girl constructed from layered scarlet and vermilion hand-painted tissue-paper hooded cloak triangles, warm peach paper face with rosy cheeks, chestnut shoulder-length cutout hair peeking from her hood, golden-ochre woven paper basket, and brown cutout boots.',
+          referenceSheetStatus: 'idle',
+        },
+        {
+          id: 'wolf',
+          name: 'The Grey Wolf',
+          role: 'Clever woodland trickster',
+          description:
+            'Playful folkloric wolf built from jagged slate-grey, charcoal, and cream sponge-textured paper cutouts with long pointed cutout ears, expressive bright amber oval eyes, slender snout, and bushy brushstroke tail.',
+          referenceSheetStatus: 'idle',
+        },
+        {
+          id: 'grandmother',
+          name: 'Grandmother',
+          role: 'Kind woodland elder',
+          description:
+            'Warm smiling elderly grandmother crafted from soft silver-white cutout hair in a neat bun, round wire-rimmed paper spectacles, a lavender hand-painted tissue-paper knitted shawl, and a cream lace apron.',
+          referenceSheetStatus: 'idle',
+        },
+      ],
       referenceSheetStatus: 'idle',
       musicPrompt:
         'Charming European fairytale acoustic chamber music, gentle flute melody with light harp arpeggios, soft pizzicato cello footsteps, warm whimsical storybook mood, no vocals, 30 seconds loopable.',
+      musicCues: {
+        'heroic-warm': {
+          prompt:
+            'Charming European fairytale acoustic chamber music, gentle flute melody with light harp arpeggios and soft pizzicato cello footsteps, warm whimsical storybook stroll, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+        'somber-tense': {
+          prompt:
+            'Playfully mysterious minor-key fairytale chamber cue with tiptoeing bassoon and pizzicato cello, hushed woodland flute suspense for the clever wolf encounter, storybook-friendly and restrained, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+        'joyful-finale': {
+          prompt:
+            'Warm, sunny European fairytale acoustic chamber finale with bright dancing flute, joyful harp flourishes, and cozy strings celebrating tea and cakes together, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+      },
       musicStatus: 'idle',
       musicVolume: 0.28,
       captionMode: 'bilingual',
@@ -191,6 +279,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout animation: Red Riding Hood walks briskly along the winding paper path with her basket swinging lightly while tall cut-paper pine trees sway in dappled yellow tissue sunlight.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'heroic-warm',
+          characterIds: ['red-riding-hood'],
           referenceMode: 'full',
           durationSec: 6,
           keyframeImage: PILOT_COVER_PATHS.redRidingHood,
@@ -210,6 +300,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             '2D cutout stop-motion animation: the painted paper wolf leans forward with twitching cutout ears and wagging tail while Red Riding Hood gestures cheerfully toward her basket.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'somber-tense',
+          characterIds: ['red-riding-hood', 'wolf'],
           referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -228,6 +320,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout animation: translucent tissue-paper curls of chimney smoke drift slowly upward while wildflowers nod along the cottage garden path.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'heroic-warm',
+          characterIds: [],
           referenceMode: 'style-only',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -246,6 +340,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Playful 2D paper-cutout stop-motion: the wolf’s oversized cut-paper ears wiggle beneath the ruffled bonnet as Red Riding Hood steps closer with wide surprised eyes.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'somber-tense',
+          characterIds: ['red-riding-hood', 'wolf'],
           referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -264,6 +360,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Warm 2D paper-cutout animation: delicate paper-cut wisps of steam rise from the turquoise teapot while characters nod happily and colorful paper butterflies flutter near the open window.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'joyful-finale',
+          characterIds: ['red-riding-hood', 'grandmother'],
           referenceMode: 'full',
           durationSec: 7,
           keyframeStatus: 'idle',
@@ -303,9 +401,44 @@ export function createInitialPilotProjects(): StoryProject[] {
         styleNotes:
           'Blend Eric Carle’s unmistakable acrylic-painted tissue-paper collage craft with classical Chinese mountain-and-sea minimalism: sweeping blue comb-textured paper waves, warm sienna mountain silhouettes, layered sponge-mottled textures, and open archival cream-white sky space.',
       },
+      characters: [
+        {
+          id: 'nuwa-girl',
+          name: 'Nüwa (Young Girl · 女娃)',
+          role: 'Pre-transformation human protagonist',
+          description:
+            'Nine-year-old ancient Chinese girl crafted from flat hand-painted tissue-paper cutouts: round cheerful warm-peach paper face, dark ink-black hair strictly tied in two neat high double hair buns secured with bright cinnabar-red paper ribbons (NEVER loose hair), wearing a flowing terracotta-red and golden-ochre traditional long-sleeved tunic over an off-white pleated skirt and cloth sandals.',
+          referenceSheetStatus: 'idle',
+        },
+        {
+          id: 'jingwei-bird',
+          name: 'Jingwei Bird (精卫鸟)',
+          role: 'Reborn mythical crow-like bird',
+          description:
+            'Faithful to the Classic of Mountains and Seas ("shaped like a crow, patterned head, white beak, red feet"): a noble crow-shaped mythical bird built from layered hand-painted acrylic tissue-paper cutouts—sleek ink-black, deep charcoal, and midnight-indigo crow body, wings, and tail feathers with subtle sponge mottling; an ornate patterned head decorated with cream, golden-ochre, and umber geometric feather markings; a crisp pure ivory-white pointed beak (NEVER red); an expressive dark round eye; and vivid cinnabar-red feet and talons carrying a brown cut-paper twig and speckled pebble.',
+          referenceSheetStatus: 'idle',
+        },
+      ],
       referenceSheetStatus: 'idle',
       musicPrompt:
         'Poetic gentle storybook acoustic chamber piece blending delicate Chinese guzheng plucks, warm bamboo flute, and soft wooden glockenspiel, hopeful and resilient lullaby mood, no vocals, 30 seconds loopable.',
+      musicCues: {
+        'heroic-warm': {
+          prompt:
+            'Poetic storybook acoustic chamber score blending delicate Chinese guzheng plucks, warm bamboo flute, and gentle chamber strings, luminous coastal wonder and steady determination, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+        'somber-tense': {
+          prompt:
+            'Poignant, hushed Chinese myth acoustic chamber cue with slow mournful bamboo flute, deep sustained cello swells, and sparse reverberant guzheng notes evoking stormy ocean waves and quiet sorrow, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+        'joyful-finale': {
+          prompt:
+            'Uplifting, resolute poetic chamber finale with soaring bamboo flute, cascading bright guzheng harmonics, and shimmering wooden glockenspiel honoring unwavering courage over the sea, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+      },
       musicStatus: 'idle',
       musicVolume: 0.28,
       captionMode: 'bilingual',
@@ -322,7 +455,9 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Gentle 2D paper-cutout animation: the crescent paper boat bobs softly across layered turquoise brushed-paper waves while a warm golden tissue-paper sun glows in the cream sky.',
           backgroundTone: 'daylight-paper',
-          referenceMode: 'style-only',
+          musicMood: 'heroic-warm',
+          characterIds: ['nuwa-girl'],
+          referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -340,6 +475,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Expressive 2D paper-cutout stop-motion: layered indigo painted-paper waves surge and curl in rhythmic stepped motion while textured paper clouds drift swiftly across the sky.',
           backgroundTone: 'moonlit-indigo',
+          musicMood: 'somber-tense',
+          characterIds: [],
           referenceMode: 'style-only',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -358,6 +495,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Graceful 2D tissue-paper cutout animation: the crow-shaped Jingwei bird unfurls its dark textured cut-paper wings, lifting upward with gentle rhythmic wingbeats and tucked crimson talons against bright cream paper.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'heroic-warm',
+          characterIds: ['jingwei-bird'],
           referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -376,6 +515,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Charming 2D cutout stop-motion: Jingwei hops lightly on her bright red talons along the painted sienna mountain ridge, tilts her patterned head, and lifts a cut-paper twig and speckled stone into her ivory-white beak.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'heroic-warm',
+          characterIds: ['jingwei-bird'],
           referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -394,6 +535,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Inspiring 2D tissue-paper cutout animation: Jingwei glides steadily across the frame with rhythmic painted-paper wingbeats as rolling indigo paper waves shimmer below and a tiny pebble drops toward the sea.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'joyful-finale',
+          characterIds: ['jingwei-bird'],
           referenceMode: 'full',
           durationSec: 7,
           keyframeImage: PILOT_COVER_PATHS.jingwei,
@@ -434,9 +577,36 @@ export function createInitialPilotProjects(): StoryProject[] {
         styleNotes:
           'Combine monumental scale with charming Eric Carle scissor-cut warmth: bold jagged olive-and-umber mountain ridges, dramatic radiating cut-paper sun strips, swirling blue tissue river bands, and a joyful pastel-pink and emerald finale.',
       },
+      characters: [
+        {
+          id: 'kuafu',
+          name: 'Kuafu (巨人夸父)',
+          role: 'Heroic folkloric giant',
+          description:
+            'Heroic, youthful-prime folkloric giant (always clean-shaven with smooth square jawline—NEVER a mustache, goatee, stubble, or elderly wrinkles) crafted from bold geometric hand-painted tissue-paper cutouts: warm terracotta-sienna skin, thick wild charcoal-and-indigo shoulder-length cut-paper hair, an indigo and golden-ochre draped tunic, and a tall wood-grain painted staff.',
+          referenceSheetStatus: 'idle',
+        },
+      ],
       referenceSheetStatus: 'idle',
       musicPrompt:
         'Uplifting cinematic storybook acoustic chamber score with light frame drum pulse, resonant Chinese guzheng, warm woodwinds, and bright glockenspiel finale, adventurous yet gentle picture-book tone, no vocals, 30 seconds loopable.',
+      musicCues: {
+        'heroic-warm': {
+          prompt:
+            'Adventurous storybook acoustic chamber score with resonant Chinese guzheng, warm bamboo flute, and light steady frame drum pulse capturing Kuafu striding heroically across ancient mountains, soft dynamics under narration, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+        'somber-tense': {
+          prompt:
+            'Hushed, deeply poignant Chinese myth acoustic chamber cue with slow sorrowful bamboo flute, sparse low guzheng notes, and gentle sustained cello expressing parched exhaustion and noble sacrifice at dusk, zero upbeat percussion, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+        'joyful-finale': {
+          prompt:
+            'Warm, radiant, blooming Chinese storybook acoustic finale with delicate shimmering guzheng arpeggios, peaceful bamboo flute, and gentle glockenspiel celebrating the blossoming peach grove and enduring hope, no vocals, 30 seconds loopable.',
+          status: 'idle',
+        },
+      },
       musicStatus: 'idle',
       musicVolume: 0.28,
       captionMode: 'bilingual',
@@ -453,6 +623,8 @@ export function createInitialPilotProjects(): StoryProject[] {
           motionPrompt:
             'Start: Kuafu stands tall on the olive ridge gazing westward. Middle: He raises his wooden staff high overhead with both jointed arms as his dark cut-paper hair whips in the wind. End: The blazing layered sun pulses brighter on the horizon as he leans forward into a launch stance.',
           backgroundTone: 'warm-dusk',
+          musicMood: 'heroic-warm',
+          characterIds: ['kuafu'],
           referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -467,10 +639,12 @@ export function createInitialPilotProjects(): StoryProject[] {
           narrationText: '夸父手握木杖，迈开大步飞跃一座又一座高山，迎着万丈光芒向着火红的太阳奋力奔跑！',
           translationText: 'Staff in hand, Kuafu leaped across towering mountain peaks, racing headlong into the golden rays toward the blazing sun!',
           visualPrompt:
-            'Heroic clean-shaven giant Kuafu in terracotta and indigo painted tissue-paper cutouts striding energetically across stylized jagged olive-green and umber cut-paper mountain peaks holding a textured wooden staff, chasing a magnificent oversized sun built from radiating vermilion, tangerine, and yellow painted tissue-paper strips against a warm sunset-wash paper sky.',
+            'Heroic clean-shaven giant Kuafu in terracotta and indigo painted tissue-paper cutouts striding energetically across stylized jagged olive-green and umber cut-paper mountain peaks holding a textured wooden staff, chasing a magnificent oversized sun built from radiating vermilion, tangerine, and yellow painted tissue-paper strips against a full-bleed warm sunset-wash paper sky.',
           motionPrompt:
             'Start: Kuafu pushes off the left peak with his bent front knee and swings his wooden staff forward. Middle: His jointed legs pump in full rhythmic running strides leaping from ridge to ridge while dust puffs rise behind his heels. End: The blazing sun rotates its cut-paper rays as Kuafu bounds ahead across the glowing skyline.',
           backgroundTone: 'warm-dusk',
+          musicMood: 'heroic-warm',
+          characterIds: ['kuafu'],
           referenceMode: 'full',
           durationSec: 7,
           keyframeImage: PILOT_COVER_PATHS.kuafu,
@@ -486,10 +660,12 @@ export function createInitialPilotProjects(): StoryProject[] {
           narrationText: '漫长的奔跑让夸父口渴难耐，他俯下身去，大口喝干了奔腾的黄河与渭河之水。',
           translationText: 'Parched by the long chase, Kuafu knelt down and drank the rushing waters of the Yellow and Wei Rivers dry.',
           visualPrompt:
-            'A wide 2D acrylic tissue-paper collage showing clean-shaven giant Kuafu kneeling beside sweeping, swirling ribbons of cerulean, cobalt, and ochre combed tissue-paper rivers winding between terraced brown-and-green cut-paper hills under a blazing marigold sun in a warm dusk-wash sky.',
+            'A wide full-bleed 2D acrylic tissue-paper collage showing clean-shaven giant Kuafu kneeling beside sweeping, swirling ribbons of cerulean, cobalt, and ochre combed tissue-paper rivers winding between terraced brown-and-green cut-paper hills under a blazing marigold sun in a warm dusk-wash sky.',
           motionPrompt:
             'Start: Kuafu plants his wooden staff into the riverbank and drops onto one knee. Middle: He bends his torso low, scoops sparkling cerulean paper-cut water toward his mouth in big rhythmic arcs as the river ribbons surge and shrink. End: Shimmering cut-paper droplets scatter as the riverbed narrows and Kuafu lifts his head still gazing toward the glowing sun.',
           backgroundTone: 'warm-dusk',
+          musicMood: 'somber-tense',
+          characterIds: ['kuafu'],
           referenceMode: 'full',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -504,10 +680,12 @@ export function createInitialPilotProjects(): StoryProject[] {
           narrationText: '在夕阳温柔的余晖里，精疲力竭的夸父缓缓躺下，他手中的木杖轻轻落在了温热的泥土上。',
           translationText: 'In the gentle glow of sunset, the exhausted giant lay down to rest as his wooden staff touched the warm earth.',
           visualPrompt:
-            'Poetic quiet 2D tissue-paper collage: soft layered bands of amber, rose-coral, and dusk-violet translucent tissue paper glowing behind gentle rolling hills, where Kuafu’s textured painted wooden staff rests diagonally on the earth with tiny glowing emerald leaf buds beginning to sprout along its bark.',
+            'Poetic quiet full-bleed 2D tissue-paper collage: soft edge-to-edge layered bands of amber, rose-coral, and dusk-violet translucent tissue paper glowing behind gentle rolling hills, where Kuafu’s textured painted wooden staff rests diagonally on the bare warm earth with closed dark bark before any leaves have opened.',
           motionPrompt:
-            'Start: The warm sunset sky bands shimmer softly above the resting wooden staff. Middle: Tiny cut-paper emerald leaf buds pop open one by one along the bark and curl upward into slender shoots. End: A soft golden breeze carries the first pink blossom petals drifting across the warm twilight horizon.',
+            'Start: The warm sunset sky bands shimmer softly above the bare resting wooden staff on the dusk earth. Middle: Tiny cut-paper emerald leaf buds pop open one by one along the bark and curl upward into slender shoots. End: A soft golden breeze carries the first pink blossom petals drifting across the warm twilight horizon.',
           backgroundTone: 'warm-dusk',
+          musicMood: 'somber-tense',
+          characterIds: [],
           referenceMode: 'style-only',
           durationSec: 6,
           keyframeStatus: 'idle',
@@ -522,10 +700,12 @@ export function createInitialPilotProjects(): StoryProject[] {
           narrationText: '木杖化作一片绚丽桃林，粉红花瓣随风起舞，为后来旅人送去清凉与甘甜。',
           translationText: 'His staff bloomed into a lush peach grove—pink petals dancing in the wind, offering shade and sweet fruit to travelers.',
           visualPrompt:
-            'A radiant celebratory Eric Carle tissue-paper collage filling clean archival cream paper: a lush grove of stylized blossoming peach trees crafted from textured brown paper trunks, vibrant emerald and lime layered leaves, soft coral-pink tissue-paper blossoms, and plump rosy-gold painted peaches with floating pink petals drifting through golden sunbeams.',
+            'A radiant celebratory full-bleed Eric Carle tissue-paper collage filling clean archival cream paper edge to edge: a lush grove of stylized blossoming peach trees crafted from textured brown paper trunks, vibrant emerald and lime layered leaves, soft coral-pink tissue-paper blossoms, and plump rosy-gold painted peaches with floating pink petals drifting through golden sunbeams.',
           motionPrompt:
             'Joyful 2D tissue-paper cutout animation: soft coral-pink cut-paper peach blossoms drift gently across the sunlit orchard while leafy branches sway peacefully in a spring breeze.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'joyful-finale',
+          characterIds: [],
           referenceMode: 'style-only',
           durationSec: 7,
           keyframeStatus: 'idle',

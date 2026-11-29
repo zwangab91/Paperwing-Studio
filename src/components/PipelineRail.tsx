@@ -22,7 +22,12 @@ export function PipelineRail({
   const keyframesReady = activeProject.scenes.filter((s) => Boolean(s.keyframeImage)).length;
   const videosReady = activeProject.scenes.filter((s) => Boolean(s.videoClipUrl)).length;
   const voicesReady = activeProject.scenes.filter((s) => Boolean(s.narrationAudio)).length;
-  const hasRefSheet = Boolean(activeProject.referenceSheetImage);
+  const castChars = activeProject.characters ?? [];
+  const readyCastSheets = castChars.filter((c) => Boolean(c.referenceSheetImage)).length;
+  const hasRefSheet =
+    castChars.length > 0
+      ? readyCastSheets === castChars.length
+      : Boolean(activeProject.referenceSheetImage);
 
   const stages: Array<{
     id: StageId;
@@ -42,7 +47,12 @@ export function PipelineRail({
       id: 'style',
       num: '02',
       label: 'Collage Style',
-      metric: hasRefSheet ? 'Sheet ready' : 'Editable',
+      metric:
+        castChars.length > 0
+          ? `${readyCastSheets}/${castChars.length} cast`
+          : hasRefSheet
+            ? 'Sheet ready'
+            : 'Editable',
       complete: hasRefSheet,
     },
     {

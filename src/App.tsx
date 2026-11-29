@@ -33,7 +33,9 @@ export default function App() {
         const normalizeLegacyScene = (
           scene: StoryProject['scenes'][number] & { captionEn?: string; captionZh?: string },
           language: StoryLanguage,
-          fallbackMode?: StoryProject['scenes'][number]['referenceMode']
+          fallbackMode?: StoryProject['scenes'][number]['referenceMode'],
+          fallbackMood?: StoryProject['scenes'][number]['musicMood'],
+          fallbackCharacterIds?: string[]
         ) => {
           const translationText =
             typeof scene.translationText === 'string'
@@ -45,7 +47,12 @@ export default function App() {
           return {
             ...rest,
             translationText,
+            characterIds:
+              Array.isArray(rest.characterIds)
+                ? rest.characterIds
+                : fallbackCharacterIds,
             referenceMode: rest.referenceMode ?? fallbackMode ?? 'auto',
+            musicMood: rest.musicMood ?? fallbackMood ?? 'heroic-warm',
           };
         };
 
@@ -68,16 +75,20 @@ export default function App() {
               coverImage: def.coverImage,
               sourceText: def.sourceText,
               styleProfile: def.styleProfile,
+              characters: def.characters,
+              musicCues: existing.musicCues ?? def.musicCues,
               referenceSheetImage: undefined,
               referenceSheetStatus: 'idle',
               referenceSheetError: undefined,
               scenes: existing.scenes.map((rawScene) => {
+                const freshScene = defaultSceneById.get(rawScene.id);
                 const scene = normalizeLegacyScene(
                   rawScene,
                   existing.language,
-                  defaultSceneById.get(rawScene.id)?.referenceMode
+                  freshScene?.referenceMode,
+                  freshScene?.musicMood,
+                  freshScene?.characterIds
                 );
-                const freshScene = defaultSceneById.get(scene.id);
                 if (!freshScene) return scene;
                 if (scene.id === 'jw-s3' || scene.id === 'jw-s4' || scene.id === 'jw-s5') {
                   const narrationChanged = scene.narrationText !== freshScene.narrationText;
@@ -87,7 +98,9 @@ export default function App() {
                     translationText: freshScene.translationText,
                     visualPrompt: freshScene.visualPrompt,
                     motionPrompt: freshScene.motionPrompt,
+                    characterIds: freshScene.characterIds,
                     referenceMode: freshScene.referenceMode,
+                    musicMood: freshScene.musicMood,
                     narrationAudio: narrationChanged ? undefined : scene.narrationAudio,
                     narrationDurationSec: narrationChanged ? undefined : scene.narrationDurationSec,
                     recordedNarrationText: narrationChanged ? undefined : scene.recordedNarrationText,
@@ -115,20 +128,47 @@ export default function App() {
           }
 
           const hasAnyRenderedVideo = existing.scenes.some((s) => Boolean(s.videoClipUrl));
+          // Backfill default pilot cast if saved project predates per-character sheets and matches default template
+          const shouldSeedPilotCast =
+            (!existing.characters || existing.characters.length === 0) &&
+            Boolean(def.characters && def.characters.length > 0) &&
+            !existing.groundingTrace;
+
+          const hydratedCharacters = shouldSeedPilotCast
+            ? def.characters!.map((ch, idx) => {
+                // Preserve any previously generated single referenceSheetImage on the primary icon character
+                const isLegacyTarget =
+                  def.id === 'pilot-jingwei' ? ch.id === 'jingwei-bird' : idx === 0;
+                if (isLegacyTarget && existing.referenceSheetImage) {
+                  return {
+                    ...ch,
+                    referenceSheetImage: existing.referenceSheetImage,
+                    referenceSheetStatus: 'ready' as const,
+                  };
+                }
+                return ch;
+              })
+            : existing.characters;
+
           return {
             ...existing,
+            characters: hydratedCharacters,
+            musicCues: existing.musicCues ?? def.musicCues,
             videoClipDuration:
               !existing.videoClipDuration || (!hasAnyRenderedVideo && existing.videoClipDuration === '5s')
                 ? 'auto'
                 : existing.videoClipDuration,
             coverImage: def.coverImage,
-            scenes: existing.scenes.map((rawScene) =>
-              normalizeLegacyScene(
+            scenes: existing.scenes.map((rawScene) => {
+              const freshScene = defaultSceneById.get(rawScene.id);
+              return normalizeLegacyScene(
                 rawScene,
                 existing.language,
-                defaultSceneById.get(rawScene.id)?.referenceMode
-              )
-            ),
+                freshScene?.referenceMode,
+                freshScene?.musicMood,
+                shouldSeedPilotCast ? freshScene?.characterIds : undefined
+              );
+            }),
           };
         });
         const customSaved = saved
@@ -236,6 +276,7 @@ export default function App() {
           visualPrompt: `Opening picture-book collage scene introducing "${input.title}" in hand-painted acrylic tissue-paper cutouts on clean archival cream paper.`,
           motionPrompt: 'Gentle 2D paper-cutout stop-motion animation.',
           backgroundTone: 'daylight-paper',
+          musicMood: 'heroic-warm',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',

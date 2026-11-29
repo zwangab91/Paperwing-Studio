@@ -16,10 +16,29 @@ export type VoiceName = 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir';
 
 export type VideoDurationMode = 'auto' | '5s' | '8s' | '10s' | '12s' | '15s';
 
+export type SceneMusicMood = 'heroic-warm' | 'somber-tense' | 'joyful-finale';
+
+export interface MoodCueTrack {
+  prompt: string;
+  audio?: string;
+  status: AssetStatus;
+  error?: string;
+}
+
 export interface PaletteSwatch {
   name: string;
   hex: string;
   usage: string;
+}
+
+export interface CharacterProfile {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+  referenceSheetImage?: string;
+  referenceSheetStatus: AssetStatus;
+  referenceSheetError?: string;
 }
 
 export interface StyleProfile {
@@ -40,6 +59,8 @@ export interface StoryScene {
   visualPrompt: string;
   motionPrompt: string;
   backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
+  musicMood?: SceneMusicMood;
+  characterIds?: string[];
   referenceMode?: ReferenceMode;
   lastResolvedReferenceMode?: 'full' | 'style-only';
   durationSec: number;
@@ -92,6 +113,7 @@ export interface StoryProject {
   imageQuality: ImageQualityTier;
   videoClipDuration: VideoDurationMode;
   styleProfile: StyleProfile;
+  characters?: CharacterProfile[];
   referenceSheetImage?: string;
   referenceSheetStatus: AssetStatus;
   referenceSheetError?: string;
@@ -99,6 +121,7 @@ export interface StoryProject {
   musicAudio?: string;
   musicStatus: AssetStatus;
   musicError?: string;
+  musicCues?: Partial<Record<SceneMusicMood, MoodCueTrack>>;
   musicVolume: number;
   captionMode: CaptionMode;
   scenes: StoryScene[];

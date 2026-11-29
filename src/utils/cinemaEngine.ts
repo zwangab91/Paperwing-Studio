@@ -1,24 +1,31 @@
 import type { CaptionMode, StoryLanguage, StoryProject, StoryScene } from '../types/studio';
+import { getSceneMusicMood, resolveAudioForMood } from './musicMoods';
 
 export const CANVAS_WIDTH = 1280;
 export const CANVAS_HEIGHT = 720;
 export const CROSSFADE_DURATION_SEC = 0.9;
 export const NARRATION_PREROLL_SEC = 0.25;
+export const TITLE_CARD_DURATION_SEC = 2.6;
+export const TITLE_CARD_CROSSFADE_SEC = 0.85;
 export const END_CARD_DURATION_SEC = 3.5;
 export const END_CARD_CROSSFADE_SEC = 1.1;
 
-export function getEffectiveSceneDuration(scene: StoryScene): number {
-  const spokenDuration =
+export function getEffectiveSceneDuration(scene: StoryScene, isFinalScene = false): number {
+  const narrationEnd =
     scene.narrationDurationSec && scene.narrationDurationSec > 0
-      ? Math.ceil(scene.narrationDurationSec + 0.8)
+      ? scene.narrationDurationSec + NARRATION_PREROLL_SEC + 0.25
       : 0;
 
   if (scene.motionMode === 'ai-video' && scene.videoClipUrl && scene.videoDurationSec) {
-    return Math.max(3, scene.videoDurationSec, spokenDuration);
+    // Advance slightly before the AI clip's final frame (never clipping narration) so the outgoing
+    // clip stays actively moving underneath the incoming cross-dissolve.
+    const dissolveLead = isFinalScene ? 0.45 : 0.65;
+    const liveAdvance = Math.max(3, scene.videoDurationSec - dissolveLead);
+    return Math.max(3, Math.round(Math.max(narrationEnd, liveAdvance) * 100) / 100);
   }
 
-  if (spokenDuration > 0) {
-    return Math.max(scene.durationSec || 6, spokenDuration);
+  if (narrationEnd > 0) {
+    return Math.max(scene.durationSec || 6, Math.ceil(narrationEnd + 0.35));
   }
   return Math.max(4, scene.durationSec || 6);
 }
@@ -109,10 +116,11 @@ function drawSceneVisualLayer(params: {
 
       if (!isVideo) {
         // 2D Paper-Cutout Motion: gentle stepped storybook breath + directional Ken Burns drift
-        const steppedTime = Math.floor(sceneProgress * 48) / 48; // Charming handcrafted 12fps-feel cadence
+        const clampedProgress = Math.max(0, Math.min(1.15, sceneProgress));
+        const steppedTime = Math.floor(clampedProgress * 48) / 48; // Charming handcrafted 12fps-feel cadence
         const direction = scene.index % 2 === 0 ? -1 : 1;
-        drawScale = coverScale * (1.03 + 0.045 * sceneProgress);
-        offsetX = direction * (sceneProgress - 0.5) * 32;
+        drawScale = coverScale * (1.03 + 0.045 * clampedProgress);
+        offsetX = direction * (clampedProgress - 0.5) * 32;
         offsetY = Math.sin(steppedTime * Math.PI * 2) * 5;
         rotRad = direction * Math.sin(steppedTime * Math.PI) * 0.0045;
       }
@@ -149,6 +157,142 @@ function drawSceneVisualLayer(params: {
   ctx.restore();
 }
 
+export function drawTitleCardFrame(params: {
+  ctx: CanvasRenderingContext2D;
+  storyTitle: string;
+  nativeTitle: string;
+  language: StoryLanguage;
+  captionMode: CaptionMode;
+  titleProgress: number; // 0..1 across TITLE_CARD_DURATION_SEC
+  firstScene?: StoryScene | null;
+  firstMediaElement?: HTMLImageElement | HTMLVideoElement | null;
+  isPlaying?: boolean;
+}) {
+  const {
+    ctx,
+    storyTitle,
+    nativeTitle,
+    language,
+    captionMode,
+    titleProgress,
+    firstScene,
+    firstMediaElement,
+    isPlaying = false,
+  } = params;
+  const w = CANVAS_WIDTH;
+  const h = CANVAS_HEIGHT;
+
+  // Warm archival paper opening spread
+  ctx.fillStyle = '#FAF8F3';
+  ctx.fillRect(0, 0, w, h);
+
+  const dissolveStart = (TITLE_CARD_DURATION_SEC - TITLE_CARD_CROSSFADE_SEC) / TITLE_CARD_DURATION_SEC;
+  const rawDissolve =
+    titleProgress > dissolveStart
+      ? Math.max(0, Math.min(1, (titleProgress - dissolveStart) / (1 - dissolveStart)))
+      : 0;
+  const dissolveBlend = rawDissolve * rawDissolve * (3 - 2 * rawDissolve);
+
+  // Subtle whisper-soft preview of Scene 1 that blooms smoothly to 100% during the final 0.85s dissolve
+  if (firstScene) {
+    const artworkAlpha = 0.1 + dissolveBlend * 0.9;
+    drawSceneVisualLayer({
+      ctx,
+      scene: firstScene,
+      sceneProgress: 0,
+      mediaElement: firstMediaElement ?? null,
+      storyTitle,
+      alpha: artworkAlpha,
+    });
+  }
+
+  // Soft archival radial veil that lifts completely as Scene 1 blooms through
+  const plateAlpha = 1 - dissolveBlend;
+  if (plateAlpha > 0.01) {
+    ctx.save();
+    ctx.globalAlpha = plateAlpha;
+    const radial = ctx.createRadialGradient(w / 2, h / 2, 120, w / 2, h / 2, w * 0.62);
+    radial.addColorStop(0, 'rgba(250, 248, 243, 0.95)');
+    radial.addColorStop(0.65, 'rgba(250, 248, 243, 0.88)');
+    radial.addColorStop(1, 'rgba(244, 240, 232, 0.93)');
+    ctx.fillStyle = radial;
+    ctx.fillRect(0, 0, w, h);
+
+    // Delicate archival bookplate inner hairline border
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.1)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(36, 36, w - 72, h - 72);
+    ctx.restore();
+  }
+
+  // Keep title typography crisp at full opacity on paused frame 0; gently settle in when playing
+  const enterAlpha =
+    !isPlaying && titleProgress <= 0.02
+      ? 1
+      : (() => {
+          const t = Math.max(0, Math.min(1, titleProgress / 0.18));
+          return t * t * (3 - 2 * t);
+        })();
+  const exitAlpha = Math.max(0, Math.min(1, 1 - dissolveBlend * 1.35));
+  const textAlpha = enterAlpha * exitAlpha;
+  const floatOffsetY = (1 - enterAlpha) * 8;
+
+  if (textAlpha > 0.01) {
+    ctx.save();
+    ctx.globalAlpha = textAlpha;
+    ctx.textAlign = 'center';
+
+    const primaryTitle =
+      captionMode === 'en' ? storyTitle : nativeTitle || storyTitle;
+    const showSecondaryTitle =
+      Boolean(storyTitle && nativeTitle && storyTitle.trim() !== nativeTitle.trim()) &&
+      captionMode !== 'en' &&
+      captionMode !== 'native' &&
+      captionMode !== 'zh';
+
+    const kickerLabel =
+      language === 'zh'
+        ? captionMode === 'en'
+          ? 'P A P E R W I N G   P I C T U R E   B O O K'
+          : captionMode === 'zh' || captionMode === 'native'
+            ? '纸 翼 拼 贴 绘 本'
+            : '纸 翼 绘 本   ·   P A P E R W I N G'
+        : 'P A P E R W I N G   P I C T U R E   B O O K';
+
+    const centerY = h / 2 + floatOffsetY;
+
+    // Quiet opening archival kicker
+    ctx.fillStyle = '#78716C';
+    ctx.font = '500 14px "JetBrains Mono", "Noto Sans SC", monospace';
+    ctx.fillText(kickerLabel, w / 2, centerY - 82);
+
+    // Cinnabar red picture-book ornament rule
+    ctx.fillStyle = '#D63A2A';
+    ctx.fillRect(w / 2 - 28, centerY - 56, 56, 2.5);
+
+    // Primary story title
+    ctx.fillStyle = '#18181B';
+    ctx.font = '600 50px "Fraunces", "Noto Serif SC", Georgia, serif';
+    ctx.fillText(primaryTitle, w / 2, centerY + 6);
+
+    // Optional paired bilingual title
+    if (showSecondaryTitle) {
+      ctx.fillStyle = '#57534E';
+      ctx.font = '400 22px "Plus Jakarta Sans", "Noto Sans SC", sans-serif';
+      ctx.fillText(storyTitle, w / 2, centerY + 48);
+    }
+
+    ctx.restore();
+  }
+
+  // Outer frame edge
+  ctx.save();
+  ctx.strokeStyle = 'rgba(24, 24, 27, 0.08)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+  ctx.restore();
+}
+
 export function drawStoryFrame(params: {
   ctx: CanvasRenderingContext2D;
   scene: StoryScene;
@@ -159,6 +303,7 @@ export function drawStoryFrame(params: {
   storyTitle: string;
   outgoingScene?: StoryScene | null;
   outgoingMediaElement?: HTMLImageElement | HTMLVideoElement | null;
+  outgoingSceneProgress?: number;
   crossfadeProgress?: number; // 0..1 when blending from outgoingScene into scene
   isFirstScene?: boolean;
   isFinalScene?: boolean;
@@ -174,10 +319,9 @@ export function drawStoryFrame(params: {
     storyTitle,
     outgoingScene,
     outgoingMediaElement,
+    outgoingSceneProgress = 1,
     crossfadeProgress = 1,
-    isFirstScene = false,
     isFinalScene = false,
-    isPlaying = false,
   } = params;
   const w = CANVAS_WIDTH;
   const h = CANVAS_HEIGHT;
@@ -191,14 +335,14 @@ export function drawStoryFrame(params: {
         : '#FAF8F3';
   ctx.fillRect(0, 0, w, h);
 
-  // Smooth picture-book cross-dissolve between consecutive scenes (instead of flashing blank paper)
+  // Smooth picture-book cross-dissolve between consecutive scenes (keeping outgoing scene alive)
   if (outgoingScene && crossfadeProgress < 1) {
     const t = Math.max(0, Math.min(1, crossfadeProgress));
     const smoothBlend = t * t * (3 - 2 * t);
     drawSceneVisualLayer({
       ctx,
       scene: outgoingScene,
-      sceneProgress: 1,
+      sceneProgress: outgoingSceneProgress,
       mediaElement: outgoingMediaElement ?? null,
       storyTitle,
       alpha: 1,
@@ -212,19 +356,13 @@ export function drawStoryFrame(params: {
       alpha: smoothBlend,
     });
   } else {
-    // Keep Scene 1 crisp at full vibrancy when paused on the poster frame; gentle book-opening fade when actively playing
-    const openAlpha =
-      isFirstScene && isPlaying && sceneProgress > 0
-        ? Math.min(1, sceneProgress / 0.06)
-        : 1;
-
     drawSceneVisualLayer({
       ctx,
       scene,
       sceneProgress,
       mediaElement,
       storyTitle,
-      alpha: openAlpha,
+      alpha: 1,
     });
   }
 
@@ -359,7 +497,7 @@ export function drawEndCardFrame(params: {
     drawSceneVisualLayer({
       ctx,
       scene: outgoingScene,
-      sceneProgress: 1,
+      sceneProgress: 1 + endCardProgress * 0.08,
       mediaElement: outgoingMediaElement ?? null,
       storyTitle,
       alpha: Math.max(0.08, residualEchoAlpha),
@@ -514,7 +652,7 @@ export async function exportStoryFilmWebm(params: {
 
   // Preload all visual & audio assets (strictly single-shot <= 15s per beat)
   const sceneAssets = await Promise.all(
-    scenes.map(async (scene) => {
+    scenes.map(async (scene, idx) => {
       let visual: HTMLImageElement | HTMLVideoElement | null = null;
       if (scene.motionMode === 'ai-video' && scene.videoClipUrl) {
         try {
@@ -528,23 +666,66 @@ export async function exportStoryFilmWebm(params: {
       const narrationBuf = scene.narrationAudio
         ? await decodeDataUrlAudio(audioCtx, scene.narrationAudio)
         : null;
+      const mood = getSceneMusicMood(scene);
+      const resolvedTrack = resolveAudioForMood(project, mood);
       return {
         scene,
         visual,
         narrationBuf,
-        durationSec: getEffectiveSceneDuration(scene),
+        musicKey: resolvedTrack?.key ?? null,
+        durationSec: getEffectiveSceneDuration(scene, idx === scenes.length - 1),
       };
     })
   );
 
-  const musicBuffer = project.musicAudio
-    ? await decodeDataUrlAudio(audioCtx, project.musicAudio)
-    : null;
+  // Decode every unique mood soundtrack used in the film for seamless crossfading
+  const uniqueMusicUrls = new Map<string, string>();
+  for (const scene of scenes) {
+    const resolved = resolveAudioForMood(project, getSceneMusicMood(scene));
+    if (resolved && !uniqueMusicUrls.has(resolved.key)) {
+      uniqueMusicUrls.set(resolved.key, resolved.url);
+    }
+  }
+
+  const decodedMusicTracks = new Map<
+    string,
+    { source: AudioBufferSourceNode; gain: GainNode }
+  >();
+  for (const [key, url] of uniqueMusicUrls.entries()) {
+    const buffer = await decodeDataUrlAudio(audioCtx, url);
+    if (!buffer) continue;
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const gain = audioCtx.createGain();
+    gain.gain.value = 0.0001;
+    source.connect(gain);
+    gain.connect(audioDest);
+    decodedMusicTracks.set(key, { source, gain });
+  }
 
   if (signal.aborted) {
     await audioCtx.close();
     throw new Error('Export cancelled.');
   }
+
+  const crossfadeMusicTo = (
+    targetKey: string | null,
+    targetVolume: number,
+    rampSec: number
+  ) => {
+    const now = audioCtx.currentTime;
+    const safeVol = Math.max(0.0001, Math.min(0.85, targetVolume));
+    for (const [key, track] of decodedMusicTracks.entries()) {
+      track.gain.gain.cancelScheduledValues(now);
+      track.gain.gain.setValueAtTime(Math.max(0.0001, track.gain.gain.value), now);
+      if (targetKey && key === targetKey) {
+        track.gain.gain.linearRampToValueAtTime(safeVol, now + rampSec);
+      } else {
+        track.gain.gain.linearRampToValueAtTime(0.0001, now + rampSec);
+      }
+    }
+  };
 
   // Pick best supported WebM MIME type
   const mimeCandidates = [
@@ -577,33 +758,75 @@ export async function exportStoryFilmWebm(params: {
     recorder.onerror = () => reject(new Error('Video encoder failed during export.'));
   });
 
-  // Start looping background music if available
-  let musicSource: AudioBufferSourceNode | null = null;
-  let musicGain: GainNode | null = null;
-  if (musicBuffer) {
-    musicSource = audioCtx.createBufferSource();
-    musicSource.buffer = musicBuffer;
-    musicSource.loop = true;
-    musicGain = audioCtx.createGain();
-    musicGain.gain.value = Math.max(0.04, Math.min(0.85, project.musicVolume));
-    musicSource.connect(musicGain);
-    musicGain.connect(audioDest);
-    musicSource.start();
+  // Start all decoded mood tracks silently at t = 0 so crossfades are sample-accurate and click-free
+  for (const track of decodedMusicTracks.values()) {
+    track.source.start();
   }
 
   recorder.start(250);
 
   const totalDurationSec =
-    sceneAssets.reduce((sum, item) => sum + item.durationSec, 0) + END_CARD_DURATION_SEC;
-  let elapsedBeforeScene = 0;
+    TITLE_CARD_DURATION_SEC +
+    sceneAssets.reduce((sum, item) => sum + item.durationSec, 0) +
+    END_CARD_DURATION_SEC;
+  let elapsedBeforeSegment = 0;
 
   try {
+    // 1. Opening Storybook Title Card + gentle musical prelude
+    const firstAsset = sceneAssets[0];
+    if (firstAsset.visual instanceof HTMLVideoElement) {
+      firstAsset.visual.pause();
+      firstAsset.visual.currentTime = 0;
+    }
+    if (firstAsset.musicKey) {
+      crossfadeMusicTo(firstAsset.musicKey, Math.max(0.05, project.musicVolume * 0.72), 1.0);
+    }
+
+    const titleStart = performance.now();
+    const titleDurationMs = TITLE_CARD_DURATION_SEC * 1000;
+    await new Promise<void>((resolve) => {
+      const tick = () => {
+        if (signal.aborted) {
+          resolve();
+          return;
+        }
+        const elapsedMs = performance.now() - titleStart;
+        const titleProgress = Math.min(1, elapsedMs / titleDurationMs);
+        drawTitleCardFrame({
+          ctx,
+          storyTitle: project.title,
+          nativeTitle: project.nativeTitle,
+          language: project.language,
+          captionMode: project.captionMode,
+          titleProgress,
+          firstScene: firstAsset.scene,
+          firstMediaElement: firstAsset.visual,
+          isPlaying: true,
+        });
+        const globalPercent = Math.min(
+          98,
+          Math.round(((elapsedMs / 1000) / totalDurationSec) * 95) + 3
+        );
+        onProgress(globalPercent, 'Recording opening picture-book title plate...');
+
+        if (elapsedMs >= titleDurationMs) {
+          resolve();
+        } else {
+          requestAnimationFrame(tick);
+        }
+      };
+      requestAnimationFrame(tick);
+    });
+    elapsedBeforeSegment += TITLE_CARD_DURATION_SEC;
+
+    // 2. Render each scene with live outgoing video cross-dissolves and smooth mood music crossfades
     for (let i = 0; i < sceneAssets.length; i++) {
       if (signal.aborted) {
         throw new Error('Export cancelled.');
       }
-      const { scene, visual, narrationBuf, durationSec } = sceneAssets[i];
+      const { scene, visual, narrationBuf, musicKey, durationSec } = sceneAssets[i];
       const previousAsset = i > 0 ? sceneAssets[i - 1] : null;
+      let pausedPreviousVideo = false;
 
       if (visual instanceof HTMLVideoElement) {
         visual.loop = false;
@@ -611,23 +834,20 @@ export async function exportStoryFilmWebm(params: {
         await visual.play().catch(() => {});
       }
 
-      // Play scene voiceover after brief picture-book breathing pre-roll & duck music smoothly underneath
+      // Crossfade into this scene's emotional mood cue & duck underneath narration
+      const targetMusicVol = narrationBuf
+        ? Math.max(0.04, project.musicVolume * 0.45)
+        : Math.max(0.05, project.musicVolume * 0.75);
+      const moodChanged = Boolean(previousAsset && previousAsset.musicKey !== musicKey);
+      crossfadeMusicTo(musicKey, targetMusicVol, moodChanged ? 1.15 : 0.45);
+
       let narrationSource: AudioBufferSourceNode | null = null;
-      const preRollSec = i > 0 ? NARRATION_PREROLL_SEC : 0.15;
+      const preRollSec = NARRATION_PREROLL_SEC;
       if (narrationBuf) {
-        if (musicGain) {
-          musicGain.gain.setTargetAtTime(
-            Math.max(0.04, project.musicVolume * 0.45),
-            audioCtx.currentTime,
-            0.15
-          );
-        }
         narrationSource = audioCtx.createBufferSource();
         narrationSource.buffer = narrationBuf;
         narrationSource.connect(audioDest);
         narrationSource.start(audioCtx.currentTime + preRollSec);
-      } else if (musicGain) {
-        musicGain.gain.setTargetAtTime(project.musicVolume, audioCtx.currentTime, 0.15);
       }
 
       const startTime = performance.now();
@@ -645,6 +865,16 @@ export async function exportStoryFilmWebm(params: {
           const crossfadeProgress =
             previousAsset && crossfadeMs > 0 ? Math.min(1, elapsedMs / crossfadeMs) : 1;
 
+          // Keep outgoing video live throughout the crossfade; pause it cleanly once dissolve finishes
+          if (
+            !pausedPreviousVideo &&
+            crossfadeProgress >= 1 &&
+            previousAsset?.visual instanceof HTMLVideoElement
+          ) {
+            previousAsset.visual.pause();
+            pausedPreviousVideo = true;
+          }
+
           drawStoryFrame({
             ctx,
             scene,
@@ -655,6 +885,7 @@ export async function exportStoryFilmWebm(params: {
             storyTitle: project.title,
             outgoingScene: previousAsset?.scene ?? null,
             outgoingMediaElement: previousAsset?.visual ?? null,
+            outgoingSceneProgress: 1 + (elapsedMs / Math.max(1000, durationMs)) * 0.12,
             crossfadeProgress,
             isFirstScene: i === 0,
             isFinalScene: i === sceneAssets.length - 1,
@@ -663,7 +894,7 @@ export async function exportStoryFilmWebm(params: {
 
           const globalPercent = Math.min(
             98,
-            Math.round(((elapsedBeforeScene + elapsedMs / 1000) / totalDurationSec) * 95) + 3
+            Math.round(((elapsedBeforeSegment + elapsedMs / 1000) / totalDurationSec) * 95) + 3
           );
           onProgress(
             globalPercent,
@@ -686,22 +917,29 @@ export async function exportStoryFilmWebm(params: {
           // Already ended
         }
       }
-      if (visual instanceof HTMLVideoElement) {
-        visual.pause();
+      if (!pausedPreviousVideo && previousAsset?.visual instanceof HTMLVideoElement) {
+        previousAsset.visual.pause();
       }
-      elapsedBeforeScene += durationSec;
+      // Deliberately do NOT pause current `visual` here so it stays live during the next scene's dissolve!
+      elapsedBeforeSegment += durationSec;
     }
 
-    // Render graceful picture-book closing plate + smooth acoustic soundtrack fade-out
+    // 3. Render graceful picture-book closing plate + smooth acoustic soundtrack swell & fade-out
     if (!signal.aborted && sceneAssets.length > 0) {
       const lastAsset = sceneAssets[sceneAssets.length - 1];
-      if (musicGain) {
-        const now = audioCtx.currentTime;
-        const swellVol = Math.max(0.05, Math.min(0.85, project.musicVolume * 0.75));
-        musicGain.gain.cancelScheduledValues(now);
-        musicGain.gain.setValueAtTime(musicGain.gain.value, now);
-        musicGain.gain.linearRampToValueAtTime(swellVol, now + 0.6);
-        musicGain.gain.linearRampToValueAtTime(0.0001, now + END_CARD_DURATION_SEC - 0.15);
+      let pausedLastVideo = false;
+
+      const now = audioCtx.currentTime;
+      const swellVol = Math.max(0.05, Math.min(0.85, project.musicVolume * 0.75));
+      for (const [key, track] of decodedMusicTracks.entries()) {
+        track.gain.gain.cancelScheduledValues(now);
+        track.gain.gain.setValueAtTime(Math.max(0.0001, track.gain.gain.value), now);
+        if (lastAsset.musicKey && key === lastAsset.musicKey) {
+          track.gain.gain.linearRampToValueAtTime(swellVol, now + 0.6);
+          track.gain.gain.linearRampToValueAtTime(0.0001, now + END_CARD_DURATION_SEC - 0.15);
+        } else {
+          track.gain.gain.linearRampToValueAtTime(0.0001, now + 0.4);
+        }
       }
 
       const endStart = performance.now();
@@ -718,6 +956,15 @@ export async function exportStoryFilmWebm(params: {
           const endCardProgress = Math.min(1, elapsedMs / endDurationMs);
           const crossfadeProgress = Math.min(1, elapsedMs / endCrossfadeMs);
 
+          if (
+            !pausedLastVideo &&
+            crossfadeProgress >= 1 &&
+            lastAsset.visual instanceof HTMLVideoElement
+          ) {
+            lastAsset.visual.pause();
+            pausedLastVideo = true;
+          }
+
           drawEndCardFrame({
             ctx,
             storyTitle: project.title,
@@ -732,7 +979,7 @@ export async function exportStoryFilmWebm(params: {
 
           const globalPercent = Math.min(
             98,
-            Math.round(((elapsedBeforeScene + elapsedMs / 1000) / totalDurationSec) * 95) + 3
+            Math.round(((elapsedBeforeSegment + elapsedMs / 1000) / totalDurationSec) * 95) + 3
           );
           onProgress(globalPercent, 'Recording closing picture-book plate...');
 
@@ -744,6 +991,10 @@ export async function exportStoryFilmWebm(params: {
         };
         requestAnimationFrame(tick);
       });
+
+      if (!pausedLastVideo && lastAsset.visual instanceof HTMLVideoElement) {
+        lastAsset.visual.pause();
+      }
     }
 
     onProgress(99, 'Finalizing WebM storybook film...');
@@ -752,9 +1003,14 @@ export async function exportStoryFilmWebm(params: {
     onProgress(100, 'Export complete');
     return blob;
   } finally {
-    if (musicSource) {
+    for (const asset of sceneAssets) {
+      if (asset.visual instanceof HTMLVideoElement) {
+        asset.visual.pause();
+      }
+    }
+    for (const track of decodedMusicTracks.values()) {
       try {
-        musicSource.stop();
+        track.source.stop();
       } catch {
         // Ignore
       }

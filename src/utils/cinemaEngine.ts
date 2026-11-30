@@ -1,32 +1,87 @@
 import type { CaptionMode, StoryLanguage, StoryProject, StoryScene } from '../types/studio';
-import { getSceneMusicMood, resolveAudioForMood } from './musicMoods';
+import {
+  computeMusicTransitionProfile,
+  getSceneMusicMood,
+  resolveAudioForMood,
+} from './musicMoods';
 
 export const CANVAS_WIDTH = 1280;
 export const CANVAS_HEIGHT = 720;
 export const CROSSFADE_DURATION_SEC = 0.9;
-export const NARRATION_PREROLL_SEC = 0.25;
+export const NARRATION_PREROLL_SEC = 0.15;
 export const TITLE_CARD_DURATION_SEC = 2.6;
 export const TITLE_CARD_CROSSFADE_SEC = 0.85;
 export const END_CARD_DURATION_SEC = 3.5;
 export const END_CARD_CROSSFADE_SEC = 1.1;
 
-export function getEffectiveSceneDuration(scene: StoryScene, isFinalScene = false): number {
+export function getSceneOneTakeSpan(
+  scene: StoryScene,
+  masterNarrationTracks?: Record<string, string>
+): { trackId: string; trackUrl: string; startSec: number; endSec: number } | null {
+  if (!scene.oneTakeTrackId) return null;
+  const trackUrl = masterNarrationTracks?.[scene.oneTakeTrackId];
+  if (!trackUrl) return null;
+  if (
+    typeof scene.oneTakeStartSec !== 'number' ||
+    typeof scene.oneTakeEndSec !== 'number' ||
+    !Number.isFinite(scene.oneTakeStartSec) ||
+    !Number.isFinite(scene.oneTakeEndSec) ||
+    scene.oneTakeEndSec <= scene.oneTakeStartSec + 0.1
+  ) {
+    return null;
+  }
+  return {
+    trackId: scene.oneTakeTrackId,
+    trackUrl,
+    startSec: scene.oneTakeStartSec,
+    endSec: scene.oneTakeEndSec,
+  };
+}
+
+export function isContiguousOneTakePair(
+  prevScene: StoryScene | null | undefined,
+  nextScene: StoryScene | null | undefined,
+  masterNarrationTracks?: Record<string, string>
+): boolean {
+  if (!prevScene || !nextScene) return false;
+  const a = getSceneOneTakeSpan(prevScene, masterNarrationTracks);
+  const b = getSceneOneTakeSpan(nextScene, masterNarrationTracks);
+  if (!a || !b) return false;
+  return a.trackId === b.trackId && Math.abs(b.startSec - a.endSec) <= 0.08;
+}
+
+export function getEffectiveSceneDuration(
+  scene: StoryScene,
+  isFinalScene = false,
+  _nextScene?: StoryScene | null,
+  masterNarrationTracks?: Record<string, string>
+): number {
+  const closingTail = isFinalScene ? 0.45 : 0;
+
+  // Contiguous One-Take master beat: match the exact unbroken master audio span (zero pre-roll or artificial gap)
+  const masterSpan = getSceneOneTakeSpan(scene, masterNarrationTracks);
+  if (masterSpan) {
+    const spanDur = masterSpan.endSec - masterSpan.startSec + closingTail;
+    return Math.max(2.0, Math.round(spanDur * 100) / 100);
+  }
+
   const narrationEnd =
     scene.narrationDurationSec && scene.narrationDurationSec > 0
-      ? scene.narrationDurationSec + NARRATION_PREROLL_SEC + 0.25
+      ? scene.narrationDurationSec + NARRATION_PREROLL_SEC + closingTail
       : 0;
 
-  if (scene.motionMode === 'ai-video' && scene.videoClipUrl && scene.videoDurationSec) {
-    // Advance slightly before the AI clip's final frame (never clipping narration) so the outgoing
-    // clip stays actively moving underneath the incoming cross-dissolve.
-    const dissolveLead = isFinalScene ? 0.45 : 0.65;
-    const liveAdvance = Math.max(3, scene.videoDurationSec - dissolveLead);
-    return Math.max(3, Math.round(Math.max(narrationEnd, liveAdvance) * 100) / 100);
+  // When voiceover is recorded, let the voiceover drive the scene cut directly
+  // so there are no artificial 1-2s pauses or trailing silent video overhangs between scenes.
+  if (narrationEnd > 0) {
+    return Math.max(2.5, Math.round(narrationEnd * 100) / 100);
   }
 
-  if (narrationEnd > 0) {
-    return Math.max(scene.durationSec || 6, Math.ceil(narrationEnd + 0.35));
+  if (scene.motionMode === 'ai-video' && scene.videoClipUrl && scene.videoDurationSec) {
+    const dissolveLead = isFinalScene ? 0.45 : 0.65;
+    const liveAdvance = Math.max(3, scene.videoDurationSec - dissolveLead);
+    return Math.max(3, Math.round(liveAdvance * 100) / 100);
   }
+
   return Math.max(4, scene.durationSec || 6);
 }
 
@@ -663,20 +718,41 @@ export async function exportStoryFilmWebm(params: {
       } else if (scene.keyframeImage) {
         visual = await loadImageElement(scene.keyframeImage).catch(() => null);
       }
-      const narrationBuf = scene.narrationAudio
-        ? await decodeDataUrlAudio(audioCtx, scene.narrationAudio)
-        : null;
+      const masterSpan = getSceneOneTakeSpan(scene, project.masterNarrationTracks);
+      const narrationBuf =
+        !masterSpan && scene.narrationAudio
+          ? await decodeDataUrlAudio(audioCtx, scene.narrationAudio)
+          : null;
       const mood = getSceneMusicMood(scene);
       const resolvedTrack = resolveAudioForMood(project, mood);
       return {
         scene,
         visual,
+        masterSpan,
         narrationBuf,
+        mood,
         musicKey: resolvedTrack?.key ?? null,
-        durationSec: getEffectiveSceneDuration(scene, idx === scenes.length - 1),
+        durationSec: getEffectiveSceneDuration(
+          scene,
+          idx === scenes.length - 1,
+          scenes[idx + 1] ?? null,
+          project.masterNarrationTracks
+        ),
       };
     })
   );
+
+  // Decode every unique One-Take master narration track once so contiguous beats play unbroken
+  const decodedMasterTracks = new Map<string, AudioBuffer>();
+  for (const asset of sceneAssets) {
+    const span = asset.masterSpan;
+    if (span && !decodedMasterTracks.has(span.trackId)) {
+      const buf = await decodeDataUrlAudio(audioCtx, span.trackUrl);
+      if (buf) {
+        decodedMasterTracks.set(span.trackId, buf);
+      }
+    }
+  }
 
   // Decode every unique mood soundtrack used in the film for seamless crossfading
   const uniqueMusicUrls = new Map<string, string>();
@@ -712,17 +788,30 @@ export async function exportStoryFilmWebm(params: {
   const crossfadeMusicTo = (
     targetKey: string | null,
     targetVolume: number,
-    rampSec: number
+    options: {
+      kind: 'hold' | 'crossfade' | 'v-fade';
+      fadeOutSec: number;
+      dipHoldSec: number;
+      fadeInSec: number;
+    }
   ) => {
     const now = audioCtx.currentTime;
     const safeVol = Math.max(0.0001, Math.min(0.85, targetVolume));
     for (const [key, track] of decodedMusicTracks.entries()) {
+      const currentVal = Math.max(0.0001, track.gain.gain.value);
       track.gain.gain.cancelScheduledValues(now);
-      track.gain.gain.setValueAtTime(Math.max(0.0001, track.gain.gain.value), now);
+      track.gain.gain.setValueAtTime(currentVal, now);
       if (targetKey && key === targetKey) {
-        track.gain.gain.linearRampToValueAtTime(safeVol, now + rampSec);
+        if (options.kind === 'v-fade' && currentVal < safeVol * 0.25) {
+          // Wait for outgoing cue to taper + quiet dramatic breath before swelling in
+          const swellStart = now + options.fadeOutSec + options.dipHoldSec;
+          track.gain.gain.setValueAtTime(currentVal, swellStart);
+          track.gain.gain.linearRampToValueAtTime(safeVol, swellStart + options.fadeInSec);
+        } else {
+          track.gain.gain.linearRampToValueAtTime(safeVol, now + options.fadeInSec);
+        }
       } else {
-        track.gain.gain.linearRampToValueAtTime(0.0001, now + rampSec);
+        track.gain.gain.linearRampToValueAtTime(0.0001, now + options.fadeOutSec);
       }
     }
   };
@@ -779,7 +868,12 @@ export async function exportStoryFilmWebm(params: {
       firstAsset.visual.currentTime = 0;
     }
     if (firstAsset.musicKey) {
-      crossfadeMusicTo(firstAsset.musicKey, Math.max(0.05, project.musicVolume * 0.72), 1.0);
+      crossfadeMusicTo(firstAsset.musicKey, Math.max(0.05, project.musicVolume * 0.72), {
+        kind: 'hold',
+        fadeOutSec: 0.4,
+        dipHoldSec: 0,
+        fadeInSec: 1.0,
+      });
     }
 
     const titleStart = performance.now();
@@ -819,14 +913,36 @@ export async function exportStoryFilmWebm(params: {
     });
     elapsedBeforeSegment += TITLE_CARD_DURATION_SEC;
 
+    let activeMasterNarration: {
+      source: AudioBufferSourceNode;
+      trackId: string;
+      runEndIndex: number;
+    } | null = null;
+
+    const stopActiveMasterNarration = () => {
+      if (activeMasterNarration) {
+        try {
+          activeMasterNarration.source.stop();
+        } catch {
+          // Already ended
+        }
+        activeMasterNarration = null;
+      }
+    };
+
     // 2. Render each scene with live outgoing video cross-dissolves and smooth mood music crossfades
     for (let i = 0; i < sceneAssets.length; i++) {
       if (signal.aborted) {
+        stopActiveMasterNarration();
         throw new Error('Export cancelled.');
       }
-      const { scene, visual, narrationBuf, musicKey, durationSec } = sceneAssets[i];
+      const { scene, visual, masterSpan, narrationBuf, mood, musicKey, durationSec } = sceneAssets[i];
       const previousAsset = i > 0 ? sceneAssets[i - 1] : null;
+      const nextAsset = i < sceneAssets.length - 1 ? sceneAssets[i + 1] : null;
       let pausedPreviousVideo = false;
+      const hasVoiceForScene = Boolean(
+        narrationBuf || (masterSpan && decodedMasterTracks.has(masterSpan.trackId))
+      );
 
       if (visual instanceof HTMLVideoElement) {
         visual.loop = false;
@@ -834,20 +950,84 @@ export async function exportStoryFilmWebm(params: {
         await visual.play().catch(() => {});
       }
 
-      // Crossfade into this scene's emotional mood cue & duck underneath narration
-      const targetMusicVol = narrationBuf
+      // Story-driven musical transition: V-fade dip-and-swell for sharp turns, lush overlap for gentle shifts
+      const targetMusicVol = hasVoiceForScene
         ? Math.max(0.04, project.musicVolume * 0.45)
         : Math.max(0.05, project.musicVolume * 0.75);
       const moodChanged = Boolean(previousAsset && previousAsset.musicKey !== musicKey);
-      crossfadeMusicTo(musicKey, targetMusicVol, moodChanged ? 1.15 : 0.45);
+      const enterProfile = moodChanged
+        ? computeMusicTransitionProfile(previousAsset?.mood, mood)
+        : { kind: 'hold' as const, fadeOutSec: 0.45, dipHoldSec: 0, fadeInSec: 0.45, preLeadSec: 0 };
 
-      let narrationSource: AudioBufferSourceNode | null = null;
-      const preRollSec = NARRATION_PREROLL_SEC;
-      if (narrationBuf) {
-        narrationSource = audioCtx.createBufferSource();
-        narrationSource.buffer = narrationBuf;
-        narrationSource.connect(audioDest);
-        narrationSource.start(audioCtx.currentTime + preRollSec);
+      crossfadeMusicTo(musicKey, targetMusicVol, {
+        kind: enterProfile.kind,
+        // Remaining tail after pre-cut lead taper finishes cleanly over ~0.55s (v-fade) or ~1.45s (crossfade)
+        fadeOutSec:
+          enterProfile.kind === 'v-fade'
+            ? 0.55
+            : enterProfile.kind === 'crossfade'
+              ? 1.45
+              : 0.45,
+        dipHoldSec: enterProfile.dipHoldSec,
+        fadeInSec: enterProfile.fadeInSec,
+      });
+
+      // Schedule musical anticipation pre-taper before the next scene if the next scene changes mood
+      const nextMoodChanged = Boolean(nextAsset && nextAsset.musicKey !== musicKey);
+      if (nextMoodChanged && musicKey && decodedMusicTracks.has(musicKey)) {
+        const exitProfile = computeMusicTransitionProfile(mood, nextAsset?.mood);
+        const leadSec = Math.min(exitProfile.preLeadSec, Math.max(0.3, durationSec * 0.25));
+        const taperStart = audioCtx.currentTime + Math.max(0.1, durationSec - leadSec);
+        const track = decodedMusicTracks.get(musicKey)!;
+        const preCutFloor =
+          exitProfile.kind === 'v-fade'
+            ? Math.max(0.0001, targetMusicVol * 0.28)
+            : Math.max(0.0001, targetMusicVol * 0.62);
+        track.gain.gain.setValueAtTime(targetMusicVol, taperStart);
+        track.gain.gain.linearRampToValueAtTime(preCutFloor, taperStart + leadSec);
+      }
+
+      let standaloneNarrationSource: AudioBufferSourceNode | null = null;
+      const masterBuf = masterSpan ? decodedMasterTracks.get(masterSpan.trackId) : undefined;
+      if (masterSpan && masterBuf) {
+        const continuingMasterRun =
+          activeMasterNarration &&
+          activeMasterNarration.trackId === masterSpan.trackId &&
+          i <= activeMasterNarration.runEndIndex;
+        if (!continuingMasterRun) {
+          stopActiveMasterNarration();
+          let runEndIdx = i;
+          while (
+            runEndIdx + 1 < sceneAssets.length &&
+            isContiguousOneTakePair(
+              sceneAssets[runEndIdx].scene,
+              sceneAssets[runEndIdx + 1].scene,
+              project.masterNarrationTracks
+            )
+          ) {
+            runEndIdx++;
+          }
+          const runEndSpan = sceneAssets[runEndIdx].masterSpan!;
+          const runDur = Math.max(0.1, runEndSpan.endSec - masterSpan.startSec);
+          const masterSource = audioCtx.createBufferSource();
+          masterSource.buffer = masterBuf;
+          masterSource.connect(audioDest);
+          masterSource.start(audioCtx.currentTime, masterSpan.startSec, runDur);
+          activeMasterNarration = {
+            source: masterSource,
+            trackId: masterSpan.trackId,
+            runEndIndex: runEndIdx,
+          };
+        }
+      } else {
+        stopActiveMasterNarration();
+        const preRollSec = NARRATION_PREROLL_SEC;
+        if (narrationBuf) {
+          standaloneNarrationSource = audioCtx.createBufferSource();
+          standaloneNarrationSource.buffer = narrationBuf;
+          standaloneNarrationSource.connect(audioDest);
+          standaloneNarrationSource.start(audioCtx.currentTime + preRollSec);
+        }
       }
 
       const startTime = performance.now();
@@ -910,12 +1090,15 @@ export async function exportStoryFilmWebm(params: {
         requestAnimationFrame(tick);
       });
 
-      if (narrationSource) {
+      if (standaloneNarrationSource) {
         try {
-          narrationSource.stop();
+          standaloneNarrationSource.stop();
         } catch {
           // Already ended
         }
+      }
+      if (activeMasterNarration && (signal.aborted || i >= activeMasterNarration.runEndIndex)) {
+        stopActiveMasterNarration();
       }
       if (!pausedPreviousVideo && previousAsset?.visual instanceof HTMLVideoElement) {
         previousAsset.visual.pause();
@@ -923,6 +1106,8 @@ export async function exportStoryFilmWebm(params: {
       // Deliberately do NOT pause current `visual` here so it stays live during the next scene's dissolve!
       elapsedBeforeSegment += durationSec;
     }
+
+    stopActiveMasterNarration();
 
     // 3. Render graceful picture-book closing plate + smooth acoustic soundtrack swell & fade-out
     if (!signal.aborted && sceneAssets.length > 0) {

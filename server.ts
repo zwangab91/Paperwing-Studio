@@ -7,6 +7,7 @@ import {
   extractStoryCast,
   formatGeminiError,
   generateAcousticMusic,
+  generateOneTakeStoryNarration,
   generateSceneKeyframe,
   generateSceneNarration,
   generateSceneVideo,
@@ -248,10 +249,10 @@ async function startServer() {
     }
   });
 
-  // Stage 4B: Bilingual Voiceover Narration (Gemini 3.8 TTS)
+  // Stage 1 / Stage 4B: Bilingual Voiceover Narration — Per-Scene Pickup (Gemini 3.8 TTS)
   app.post('/api/pipeline/narration', async (req, res) => {
     try {
-      const { text, language, voiceName, mood } = req.body ?? {};
+      const { text, language, voiceName, mood, pronunciationGuide } = req.body ?? {};
       if (!text || typeof text !== 'string' || !text.trim()) {
         res.status(400).json({ error: 'Narration text is required.' });
         return;
@@ -263,6 +264,54 @@ async function startServer() {
         mood:
           mood === 'somber-tense' || mood === 'joyful-finale' || mood === 'heroic-warm'
             ? mood
+            : undefined,
+        pronunciationGuide:
+          typeof pronunciationGuide === 'string' && pronunciationGuide.trim()
+            ? pronunciationGuide.trim()
+            : undefined,
+      });
+      res.json(result);
+    } catch (error) {
+      const formatted = formatGeminiError(error);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // Stage 1: One-Take Studio Narration Session (continuous read + DSP/Gemini timestamp auto-slice)
+  app.post('/api/pipeline/narration-session', async (req, res) => {
+    try {
+      const { scenes, language, voiceName, pronunciationGuide } = req.body ?? {};
+      if (!Array.isArray(scenes) || scenes.length === 0) {
+        res.status(400).json({ error: 'Provide at least one scene to record a One-Take session.' });
+        return;
+      }
+      const result = await generateOneTakeStoryNarration({
+        scenes: scenes.map(
+          (s: {
+            id?: string;
+            title?: string;
+            narrationText?: string;
+            musicMood?: string;
+            pronunciationNotes?: string;
+          }) => ({
+            id: String(s.id || ''),
+            title: String(s.title || ''),
+            narrationText: String(s.narrationText || ''),
+            musicMood:
+              s.musicMood === 'somber-tense' ||
+              s.musicMood === 'joyful-finale' ||
+              s.musicMood === 'heroic-warm'
+                ? s.musicMood
+                : undefined,
+            pronunciationNotes:
+              typeof s.pronunciationNotes === 'string' ? s.pronunciationNotes : undefined,
+          })
+        ),
+        language: language === 'zh' ? 'zh' : 'en',
+        voiceName: voiceName || 'Kore',
+        pronunciationGuide:
+          typeof pronunciationGuide === 'string' && pronunciationGuide.trim()
+            ? pronunciationGuide.trim()
             : undefined,
       });
       res.json(result);

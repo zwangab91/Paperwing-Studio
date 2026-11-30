@@ -23,6 +23,7 @@ import {
   requestSplitBeat,
 } from '../utils/apiClient';
 import { normalizeSceneMusicMood } from '../utils/musicMoods';
+import { normalizePronunciationGuide } from '../utils/pronunciationGuide';
 
 interface StageMotionAudioProps {
   project: StoryProject;
@@ -381,6 +382,10 @@ export function StageMotionAudio({
       // 1. Voiceover for sub-beat
       let subVoiceSec: number | undefined;
       setSceneNote(subScene.id, 'Recording sub-beat voiceover...');
+      const subGuide = normalizePronunciationGuide(
+        project.pronunciationGuide,
+        subScene.pronunciationNotes
+      );
       try {
         const narRes = await requestSceneNarration(
           {
@@ -388,6 +393,7 @@ export function StageMotionAudio({
             language: project.language,
             voiceName: project.voiceName,
             mood: subScene.musicMood,
+            pronunciationGuide: subGuide || undefined,
           },
           signal
         );
@@ -396,6 +402,10 @@ export function StageMotionAudio({
           narrationAudio: narRes.audioDataUrl,
           narrationDurationSec: subVoiceSec,
           recordedNarrationText: subScene.narrationText,
+          recordedPronunciationGuide: subGuide,
+          oneTakeTrackId: undefined,
+          oneTakeStartSec: undefined,
+          oneTakeEndSec: undefined,
           narrationStatus: 'ready',
           narrationError: undefined,
         });
@@ -409,6 +419,7 @@ export function StageMotionAudio({
               narrationAudio: narRes.audioDataUrl,
               narrationDurationSec: subVoiceSec,
               recordedNarrationText: subScene.narrationText,
+              recordedPronunciationGuide: subGuide,
               narrationStatus: 'ready',
             },
             subVoiceSec,
@@ -460,6 +471,10 @@ export function StageMotionAudio({
   ): Promise<{ split: boolean; duration: number | null }> => {
     if (!scene.narrationText.trim()) return { split: false, duration: null };
     updateScene(scene.id, { narrationStatus: 'generating', narrationError: undefined });
+    const effectiveGuide = normalizePronunciationGuide(
+      project.pronunciationGuide,
+      scene.pronunciationNotes
+    );
     try {
       const result = await requestSceneNarration(
         {
@@ -467,6 +482,7 @@ export function StageMotionAudio({
           language: project.language,
           voiceName: project.voiceName,
           mood: scene.musicMood,
+          pronunciationGuide: effectiveGuide || undefined,
         },
         signal
       );
@@ -482,6 +498,7 @@ export function StageMotionAudio({
             narrationAudio: result.audioDataUrl,
             narrationDurationSec: duration,
             recordedNarrationText: scene.narrationText,
+            recordedPronunciationGuide: effectiveGuide,
           },
           duration,
           { alsoRenderVideo: shouldAlsoAnimate, signal }
@@ -493,6 +510,10 @@ export function StageMotionAudio({
         narrationAudio: result.audioDataUrl,
         narrationDurationSec: duration,
         recordedNarrationText: scene.narrationText,
+        recordedPronunciationGuide: effectiveGuide,
+        oneTakeTrackId: undefined,
+        oneTakeStartSec: undefined,
+        oneTakeEndSec: undefined,
         narrationStatus: 'ready',
         narrationError: undefined,
       });
@@ -695,10 +716,31 @@ export function StageMotionAudio({
                 <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-[#E4E1DA] paper-matte flex items-center justify-center">
                   {scene.motionMode === 'ai-video' && scene.videoClipUrl ? (
                     <video
+                      ref={(el) => {
+                        if (el) {
+                          el.defaultMuted = true;
+                          el.muted = true;
+                          el.volume = 0;
+                        }
+                      }}
                       src={scene.videoClipUrl}
                       controls
                       muted
                       playsInline
+                      onLoadedMetadata={(e) => {
+                        e.currentTarget.muted = true;
+                        e.currentTarget.volume = 0;
+                      }}
+                      onPlay={(e) => {
+                        e.currentTarget.muted = true;
+                        e.currentTarget.volume = 0;
+                      }}
+                      onVolumeChange={(e) => {
+                        if (!e.currentTarget.muted || e.currentTarget.volume !== 0) {
+                          e.currentTarget.muted = true;
+                          e.currentTarget.volume = 0;
+                        }
+                      }}
                       className="h-full w-full object-cover"
                     />
                   ) : scene.keyframeImage ? (
@@ -844,7 +886,7 @@ export function StageMotionAudio({
 
                   <div className="space-y-1">
                     <label className="block text-[11px] font-medium text-[#57534E]">
-                      Cutout Motion Prompt (passed to Omni Flash alongside the voiceover script above)
+                      Cutout Motion Prompt (silent visual animation — voiceover plays from the audio bar below)
                     </label>
                     <input
                       type="text"
@@ -859,7 +901,12 @@ export function StageMotionAudio({
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E4E1DA]">
                   <div className="flex-1 min-w-[200px]">
                     {scene.narrationAudio ? (
-                      <audio controls src={scene.narrationAudio} className="h-9 w-full" />
+                      <audio
+                        key={`${scene.id}-${scene.narrationAudio.length}-${scene.narrationAudio.slice(-24)}`}
+                        controls
+                        src={scene.narrationAudio}
+                        className="h-9 w-full"
+                      />
                     ) : (
                       <span className="text-xs text-[#57534E]">
                         Record voiceover first (or Auto mode will record it before rendering video).

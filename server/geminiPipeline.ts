@@ -1360,11 +1360,74 @@ export async function generateSceneVideo(params: {
   };
 }
 
+function applyPronunciationGuide(
+  text: string,
+  guide?: string
+): { spokenText: string; phoneticHint: string } {
+  let spokenText = text;
+  const hints: string[] = [];
+
+  if (guide && guide.trim()) {
+    const entries = guide
+      .split(/[,，;；\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    for (const entry of entries) {
+      // Deterministic spoken replacement syntax: "source=replacement", full-width "＝", "->", "→", "⇒"
+      const replaceMatch = entry.match(/^(.+?)\s*(?:=|＝|->|→|⇒)\s*(.+)$/);
+      if (replaceMatch) {
+        const from = replaceMatch[1].trim();
+        const to = replaceMatch[2].trim();
+        if (from && to) {
+          spokenText = spokenText.split(from).join(to);
+        }
+        continue;
+      }
+      // Otherwise keep as explicit phonetic / tone hint for speechMetadata.style
+      hints.push(entry);
+    }
+  }
+
+  return {
+    spokenText,
+    phoneticHint: hints.join('; '),
+  };
+}
+
+function buildStorytellerStyleCue(params: {
+  language: StoryLanguage;
+  mood?: SceneMusicMood;
+  isOneTake?: boolean;
+  phoneticHint?: string;
+}): string {
+  // Keep ONE steady, unified storyteller timbre across the whole book so scenes never sound like vocal resets
+  const basePersona =
+    params.language === 'zh'
+      ? 'One steady, warm, articulate standard Mandarin Chinese children’s picture-book storyteller with consistent vocal timbre, natural unhurried pacing, and accurate standard tones (pay careful attention to polyphones and literary characters)'
+      : 'One steady, warm, articulate children’s picture-book storyteller in classic animated film style with consistent vocal timbre and natural unhurried pacing';
+
+  const nuance = params.isOneTake
+    ? 'Read the entire story continuously from start to finish as one unbroken, cohesive storybook performance with natural breathing and sentence rhythm—do not insert artificial long pauses between sentences or beats'
+    : params.mood === 'somber-tense'
+      ? 'with gently softer, tender emotional restraint while preserving the exact same baseline storyteller voice and pace'
+      : params.mood === 'joyful-finale'
+        ? 'with a gently uplifted, warm closing cadence while preserving the exact same baseline storyteller voice and pace'
+        : 'with warm, curious storytelling presence';
+
+  const parts = [`${basePersona}, ${nuance}.`];
+  if (params.phoneticHint) {
+    parts.push(`Pronunciation guidance (follow exact readings and tones): ${params.phoneticHint}.`);
+  }
+  return parts.join(' ');
+}
+
 export async function generateSceneNarration(params: {
   text: string;
   language: StoryLanguage;
   voiceName: VoiceName;
   mood?: SceneMusicMood;
+  pronunciationGuide?: string;
 }) {
   const safeVoices: VoiceName[] = ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'];
   const chosenVoice = safeVoices.includes(params.voiceName) ? params.voiceName : 'Kore';
@@ -1374,28 +1437,27 @@ export async function generateSceneNarration(params: {
       ? params.mood
       : 'heroic-warm';
 
-  const styleCue =
-    params.language === 'zh'
-      ? mood === 'somber-tense'
-        ? 'Gentle, hushed, empathetic Mandarin Chinese picture-book storyteller speaking with slightly slower, tender dramatic weight and clear articulation'
-        : mood === 'joyful-finale'
-          ? 'Warm, uplifted, radiant Mandarin Chinese picture-book storyteller with a gentle, hopeful closing cadence and clear articulation'
-          : 'Warm, expressive, naturally paced Mandarin Chinese children’s picture-book storyteller with clear articulation and lively storybook cadence'
-      : mood === 'somber-tense'
-        ? 'Gentle, hushed, empathetic children’s picture-book narrator speaking slightly slower with tender dramatic weight and calm clarity'
-        : mood === 'joyful-finale'
-          ? 'Warm, uplifted, radiant children’s picture-book narrator in the classic animated film style with a hopeful, smiling closing cadence'
-          : 'Warm, expressive, naturally paced children’s picture-book narrator in the classic animated film style, clear and engaging';
+  const { spokenText, phoneticHint } = applyPronunciationGuide(
+    params.text,
+    params.pronunciationGuide
+  );
+
+  const styleCue = buildStorytellerStyleCue({
+    language: params.language,
+    mood,
+    isOneTake: false,
+    phoneticHint,
+  });
 
   const response = await withV1BetaFallback((ai) =>
     ai.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
+      model: 'gemini-3.8-flash-tts',
       contents: [
         {
           role: 'user',
           parts: [
             {
-              text: params.text,
+              text: spokenText,
               speechMetadata: {
                 style: styleCue,
               },
@@ -1422,6 +1484,633 @@ export async function generateSceneNarration(params: {
   // Unary Gemini 3.8 TTS returns a complete RIFF WAV file (24kHz mono 16-bit).
   return {
     audioDataUrl: `data:audio/wav;base64,${base64Audio}`,
+    appliedSpokenText: spokenText,
+  };
+}
+
+interface ParsedWavPcm {
+  sampleRate: number;
+  numChannels: number;
+  samples: Int16Array;
+  durationSec: number;
+}
+
+function parseWavPcm16(wavBuffer: Buffer): ParsedWavPcm {
+  if (
+    wavBuffer.length < 44 ||
+    wavBuffer.toString('ascii', 0, 4) !== 'RIFF' ||
+    wavBuffer.toString('ascii', 8, 12) !== 'WAVE'
+  ) {
+    throw new Error('Invalid RIFF WAV buffer returned by TTS.');
+  }
+
+  let sampleRate = 24000;
+  let numChannels = 1;
+  let bitsPerSample = 16;
+  let dataOffset = -1;
+  let dataSize = 0;
+
+  let offset = 12;
+  while (offset + 8 <= wavBuffer.length) {
+    const chunkId = wavBuffer.toString('ascii', offset, offset + 4);
+    const chunkSize = wavBuffer.readUInt32LE(offset + 4);
+    const bodyStart = offset + 8;
+
+    if (chunkId === 'fmt ' && bodyStart + 16 <= wavBuffer.length) {
+      numChannels = wavBuffer.readUInt16LE(bodyStart + 2);
+      sampleRate = wavBuffer.readUInt32LE(bodyStart + 4);
+      bitsPerSample = wavBuffer.readUInt16LE(bodyStart + 14);
+    } else if (chunkId === 'data') {
+      dataOffset = bodyStart;
+      dataSize = Math.min(chunkSize, wavBuffer.length - bodyStart);
+      break;
+    }
+
+    offset = bodyStart + chunkSize + (chunkSize % 2);
+  }
+
+  if (dataOffset === -1 || dataSize <= 0 || bitsPerSample !== 16) {
+    throw new Error('Unsupported WAV PCM structure returned by TTS.');
+  }
+
+  const sampleCount = Math.floor(dataSize / 2);
+  const samples = new Int16Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    samples[i] = wavBuffer.readInt16LE(dataOffset + i * 2);
+  }
+
+  const totalFrames = sampleCount / Math.max(1, numChannels);
+  return {
+    sampleRate,
+    numChannels,
+    samples,
+    durationSec: totalFrames / sampleRate,
+  };
+}
+
+function encodePcm16ToWavDataUrl(
+  samples: Int16Array,
+  sampleRate: number,
+  numChannels = 1
+): string {
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const byteRate = sampleRate * blockAlign;
+  const dataSize = samples.length * bytesPerSample;
+  const out = Buffer.alloc(44 + dataSize);
+
+  out.write('RIFF', 0, 4, 'ascii');
+  out.writeUInt32LE(36 + dataSize, 4);
+  out.write('WAVE', 8, 4, 'ascii');
+  out.write('fmt ', 12, 4, 'ascii');
+  out.writeUInt32LE(16, 16);
+  out.writeUInt16LE(1, 20); // PCM
+  out.writeUInt16LE(numChannels, 22);
+  out.writeUInt32LE(sampleRate, 24);
+  out.writeUInt32LE(byteRate, 28);
+  out.writeUInt16LE(blockAlign, 32);
+  out.writeUInt16LE(16, 34);
+  out.write('data', 36, 4, 'ascii');
+  out.writeUInt32LE(dataSize, 40);
+
+  for (let i = 0; i < samples.length; i++) {
+    out.writeInt16LE(samples[i], 44 + i * 2);
+  }
+
+  return `data:audio/wav;base64,${out.toString('base64')}`;
+}
+
+interface SilenceValley {
+  startSec: number;
+  endSec: number;
+  midpointSec: number;
+  durationSec: number;
+}
+
+function detectSilenceValleys(pcm: ParsedWavPcm): {
+  valleys: SilenceValley[];
+  speechRms: number;
+} {
+  const frameMs = 20;
+  const stepSamples = Math.max(1, Math.round((pcm.sampleRate * frameMs) / 1000)) * pcm.numChannels;
+  const frameRms: number[] = [];
+
+  for (let i = 0; i < pcm.samples.length; i += stepSamples) {
+    const end = Math.min(pcm.samples.length, i + stepSamples);
+    let sumSq = 0;
+    for (let j = i; j < end; j++) {
+      const norm = pcm.samples[j] / 32768;
+      sumSq += norm * norm;
+    }
+    frameRms.push(Math.sqrt(sumSq / Math.max(1, end - i)));
+  }
+
+  const nonZero = frameRms.filter((v) => v > 0.004).sort((a, b) => a - b);
+  const medianSpeechRms =
+    nonZero.length > 0 ? nonZero[Math.floor(nonZero.length * 0.5)] : 0.05;
+  const threshold = Math.max(0.008, Math.min(0.025, medianSpeechRms * 0.14));
+
+  const valleys: SilenceValley[] = [];
+  let runStart = -1;
+  const minFrames = 8; // >= 160ms silence valley
+
+  for (let f = 0; f < frameRms.length; f++) {
+    if (frameRms[f] <= threshold) {
+      if (runStart === -1) runStart = f;
+    } else if (runStart !== -1) {
+      const len = f - runStart;
+      if (len >= minFrames) {
+        const startSec = (runStart * frameMs) / 1000;
+        const endSec = (f * frameMs) / 1000;
+        valleys.push({
+          startSec: Math.round(startSec * 1000) / 1000,
+          endSec: Math.round(endSec * 1000) / 1000,
+          midpointSec: Math.round(((startSec + endSec) / 2) * 1000) / 1000,
+          durationSec: Math.round((endSec - startSec) * 1000) / 1000,
+        });
+      }
+      runStart = -1;
+    }
+  }
+
+  if (runStart !== -1 && frameRms.length - runStart >= minFrames) {
+    const startSec = (runStart * frameMs) / 1000;
+    const endSec = pcm.durationSec;
+    valleys.push({
+      startSec: Math.round(startSec * 1000) / 1000,
+      endSec: Math.round(endSec * 1000) / 1000,
+      midpointSec: Math.round(((startSec + endSec) / 2) * 1000) / 1000,
+      durationSec: Math.round((endSec - startSec) * 1000) / 1000,
+    });
+  }
+
+  return { valleys, speechRms: medianSpeechRms };
+}
+
+function slicePcmWithFade(
+  pcm: ParsedWavPcm,
+  startSec: number,
+  endSec: number
+): { samples: Int16Array; durationSec: number; rms: number } {
+  const safeStart = Math.max(0, Math.min(pcm.durationSec, startSec));
+  const safeEnd = Math.max(safeStart, Math.min(pcm.durationSec, endSec));
+  const startIdx = Math.floor(safeStart * pcm.sampleRate) * pcm.numChannels;
+  const endIdx = Math.min(pcm.samples.length, Math.ceil(safeEnd * pcm.sampleRate) * pcm.numChannels);
+  const sliced = new Int16Array(pcm.samples.subarray(startIdx, endIdx));
+
+  // Apply gentle 15ms cosine fade-in / fade-out for zero clicks or boundary pops
+  const fadeSamples = Math.min(
+    Math.floor(sliced.length / 4),
+    Math.round(pcm.sampleRate * 0.015) * pcm.numChannels
+  );
+  for (let i = 0; i < fadeSamples; i++) {
+    const gain = 0.5 * (1 - Math.cos((Math.PI * i) / Math.max(1, fadeSamples)));
+    sliced[i] = Math.round(sliced[i] * gain);
+    const tailPos = sliced.length - 1 - i;
+    sliced[tailPos] = Math.round(sliced[tailPos] * gain);
+  }
+
+  let sumSq = 0;
+  for (let i = 0; i < sliced.length; i++) {
+    const norm = sliced[i] / 32768;
+    sumSq += norm * norm;
+  }
+  const rms = Math.sqrt(sumSq / Math.max(1, sliced.length));
+  const durationSec = sliced.length / Math.max(1, pcm.numChannels) / pcm.sampleRate;
+
+  return { samples: sliced, durationSec, rms };
+}
+
+async function alignChapterAudioToScenes(params: {
+  wavBase64: string;
+  durationSec: number;
+  valleys: SilenceValley[];
+  scenes: Array<{ id: string; text: string }>;
+}): Promise<Array<{ sceneId: string; startSec: number; endSec: number }>> {
+  const transcriptLines = params.scenes
+    .map((s, idx) => `${idx + 1}. [sceneId="${s.id}"]: ${s.text}`)
+    .join('\n');
+
+  const valleyLines = params.valleys
+    .filter((v) => v.startSec > 0.15 && v.endSec < params.durationSec - 0.15)
+    .map(
+      (v) =>
+        `- ${v.startSec.toFixed(2)}s to ${v.endSec.toFixed(2)}s (mid ${v.midpointSec.toFixed(2)}s, gap ${v.durationSec.toFixed(2)}s)`
+    )
+    .join('\n');
+
+  const response = await withV1BetaFallback((ai) =>
+    ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: 'audio/wav',
+              data: params.wavBase64,
+            },
+          },
+          {
+            text: `Listen carefully to this continuous ${params.durationSec.toFixed(2)}-second storybook narration WAV and determine the exact spoken startSec and endSec (in seconds, to 2 decimal places) for each numbered scene below.
+
+Numbered Scene Scripts (in exact spoken order):
+${transcriptLines}
+
+Detected quiet silence valleys in the waveform (use these to anchor inter-scene pauses precisely):
+${valleyLines || '(none detected)'}
+
+Rules:
+- Output one entry per sceneId in the exact same order.
+- startSec should be right as that scene's first word begins (never clipping the initial consonant).
+- endSec should be right after that scene's final syllable completes (before the next scene starts).
+- Timestamps must be strictly monotonic and within [0, ${params.durationSec.toFixed(2)}].`,
+          },
+        ],
+      },
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            segments: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sceneId: { type: Type.STRING },
+                  startSec: { type: Type.NUMBER },
+                  endSec: { type: Type.NUMBER },
+                },
+                required: ['sceneId', 'startSec', 'endSec'],
+              },
+            },
+          },
+          required: ['segments'],
+        },
+      },
+    })
+  );
+
+  const parsed = JSON.parse((response.text ?? '{}').trim());
+  if (!Array.isArray(parsed?.segments)) {
+    return [];
+  }
+  return parsed.segments.map((seg: { sceneId?: string; startSec?: number; endSec?: number }) => ({
+    sceneId: String(seg.sceneId || ''),
+    startSec: Number(seg.startSec ?? 0),
+    endSec: Number(seg.endSec ?? 0),
+  }));
+}
+
+export async function generateOneTakeStoryNarration(params: {
+  scenes: Array<{
+    id: string;
+    title: string;
+    narrationText: string;
+    musicMood?: SceneMusicMood;
+    pronunciationNotes?: string;
+  }>;
+  language: StoryLanguage;
+  voiceName: VoiceName;
+  pronunciationGuide?: string;
+}) {
+  const safeVoices: VoiceName[] = ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'];
+  const chosenVoice = safeVoices.includes(params.voiceName) ? params.voiceName : 'Kore';
+  const activeScenes = params.scenes.filter((s) => s.narrationText && s.narrationText.trim());
+
+  if (activeScenes.length === 0) {
+    throw new Error('At least one scene with narration text is required.');
+  }
+
+  // Group scenes into chapters of <= ~65s estimated speech (and <= 6 scenes) so long stories never drift or hit TTS limits
+  const chapters: Array<typeof activeScenes> = [];
+  let currentChapter: typeof activeScenes = [];
+  let currentEstSec = 0;
+
+  for (const scene of activeScenes) {
+    const est = estimateSpeechSecondsServer(scene.narrationText, params.language);
+    if (
+      currentChapter.length > 0 &&
+      (currentEstSec + est > 65 || currentChapter.length >= 6)
+    ) {
+      chapters.push(currentChapter);
+      currentChapter = [];
+      currentEstSec = 0;
+    }
+    currentChapter.push(scene);
+    currentEstSec += est + 1.0;
+  }
+  if (currentChapter.length > 0) {
+    chapters.push(currentChapter);
+  }
+
+  const masterTracks: Array<{
+    id: string;
+    audioDataUrl: string;
+    durationSec: number;
+  }> = [];
+
+  const results: Array<{
+    sceneId: string;
+    audioDataUrl: string;
+    durationSec: number;
+    pauseAfterSec?: number;
+    masterTrackId?: string;
+    masterStartSec?: number;
+    masterEndSec?: number;
+    source: 'one-take' | 'pickup-fallback';
+  }> = [];
+
+  const sessionStamp = Date.now();
+
+  for (let chapterIdx = 0; chapterIdx < chapters.length; chapterIdx++) {
+    const chapter = chapters[chapterIdx];
+    const chapterTrackId = `onetake-${sessionStamp}-ch${chapterIdx + 1}`;
+    // Combine project-wide pronunciation guide + any per-scene notes
+    const combinedGuides = [
+      params.pronunciationGuide || '',
+      ...chapter.map((s) => s.pronunciationNotes || ''),
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const preparedScenes = chapter.map((s) => {
+      const mergedGuide = [params.pronunciationGuide || '', s.pronunciationNotes || '']
+        .filter(Boolean)
+        .join('\n');
+      const { spokenText } = applyPronunciationGuide(s.narrationText.trim(), mergedGuide);
+      return { scene: s, spokenText };
+    });
+
+    const { phoneticHint } = applyPronunciationGuide('', combinedGuides);
+
+    // Single-scene chapter: direct narration without alignment overhead
+    if (preparedScenes.length === 1) {
+      const only = preparedScenes[0].scene;
+      const single = await generateSceneNarration({
+        text: only.narrationText.trim(),
+        language: params.language,
+        voiceName: chosenVoice,
+        mood: only.musicMood,
+        pronunciationGuide: [params.pronunciationGuide || '', only.pronunciationNotes || '']
+          .filter(Boolean)
+          .join('\n'),
+      });
+      const wavBuf = Buffer.from(single.audioDataUrl.replace(/^data:[^;]+;base64,/, ''), 'base64');
+      const pcm = parseWavPcm16(wavBuf);
+      results.push({
+        sceneId: only.id,
+        audioDataUrl: single.audioDataUrl,
+        durationSec: Math.round(pcm.durationSec * 100) / 100,
+        source: 'one-take',
+      });
+      continue;
+    }
+
+    // Multi-scene One-Take Chapter recording: join naturally without blank paragraph gaps so pacing stays fluid
+    const chapterScript = preparedScenes
+      .map((p) => p.spokenText)
+      .join(params.language === 'zh' ? '\n' : ' ');
+    const styleCue = buildStorytellerStyleCue({
+      language: params.language,
+      isOneTake: true,
+      phoneticHint,
+    });
+
+    let chapterBase64 = '';
+    try {
+      const ttsResp = await withV1BetaFallback((ai) =>
+        ai.models.generateContent({
+          model: 'gemini-3.8-flash-tts',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: chapterScript,
+                  speechMetadata: {
+                    style: styleCue,
+                  },
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: chosenVoice },
+              },
+            },
+          },
+        })
+      );
+      chapterBase64 = ttsResp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || '';
+    } catch {
+      chapterBase64 = '';
+    }
+
+    if (!chapterBase64) {
+      // Safe fallback to per-scene pickups if chapter synthesis fails
+      for (const { scene } of preparedScenes) {
+        const fallback = await generateSceneNarration({
+          text: scene.narrationText.trim(),
+          language: params.language,
+          voiceName: chosenVoice,
+          mood: scene.musicMood,
+          pronunciationGuide: [params.pronunciationGuide || '', scene.pronunciationNotes || '']
+            .filter(Boolean)
+            .join('\n'),
+        });
+        const buf = Buffer.from(fallback.audioDataUrl.replace(/^data:[^;]+;base64,/, ''), 'base64');
+        const pcm = parseWavPcm16(buf);
+        results.push({
+          sceneId: scene.id,
+          audioDataUrl: fallback.audioDataUrl,
+          durationSec: Math.round(pcm.durationSec * 100) / 100,
+          source: 'pickup-fallback',
+        });
+      }
+      continue;
+    }
+
+    const chapterWavBuf = Buffer.from(chapterBase64, 'base64');
+    const pcm = parseWavPcm16(chapterWavBuf);
+    const { valleys, speechRms } = detectSilenceValleys(pcm);
+
+    let aligned: Array<{ sceneId: string; startSec: number; endSec: number }> = [];
+    try {
+      aligned = await alignChapterAudioToScenes({
+        wavBase64: chapterBase64,
+        durationSec: pcm.durationSec,
+        valleys,
+        scenes: preparedScenes.map((p) => ({
+          id: p.scene.id,
+          text: p.spokenText,
+        })),
+      });
+    } catch {
+      aligned = [];
+    }
+
+    // Build boundary split points between consecutive scenes, snapping each to the nearest silence valley midpoint
+    const alignedById = new Map(aligned.map((a) => [a.sceneId, a]));
+    const splitPoints: number[] = [0];
+    const measuredPauses: Array<number | undefined> = [];
+
+    for (let i = 0; i < preparedScenes.length - 1; i++) {
+      const curr = alignedById.get(preparedScenes[i].scene.id);
+      const next = alignedById.get(preparedScenes[i + 1].scene.id);
+
+      const rawBoundary =
+        curr && next && curr.endSec > 0 && next.startSec >= curr.endSec - 0.3
+          ? (curr.endSec + next.startSec) / 2
+          : curr && curr.endSec > 0
+            ? curr.endSec
+            : next && next.startSec > 0
+              ? next.startSec
+              : -1;
+
+      // Snap to the best silence valley within +-1.25s of the predicted boundary
+      let snapped = rawBoundary;
+      let pauseSec: number | undefined;
+      if (rawBoundary > 0) {
+        const candidates = valleys.filter(
+          (v) =>
+            v.midpointSec > splitPoints[splitPoints.length - 1] + 0.8 &&
+            v.midpointSec < pcm.durationSec - 0.5 &&
+            Math.abs(v.midpointSec - rawBoundary) <= 1.25
+        );
+        if (candidates.length > 0) {
+          // Prefer valleys closest to rawBoundary with a slight bonus for wider natural pauses
+          candidates.sort(
+            (a, b) =>
+              Math.abs(a.midpointSec - rawBoundary) -
+              a.durationSec * 0.25 -
+              (Math.abs(b.midpointSec - rawBoundary) - b.durationSec * 0.25)
+          );
+          snapped = candidates[0].midpointSec;
+          pauseSec = Math.max(0.45, Math.min(1.5, Math.round(candidates[0].durationSec * 100) / 100));
+        } else if (curr && next && next.startSec > curr.endSec) {
+          pauseSec = Math.max(
+            0.45,
+            Math.min(1.5, Math.round((next.startSec - curr.endSec) * 100) / 100)
+          );
+        }
+      }
+
+      splitPoints.push(snapped);
+      measuredPauses.push(pauseSec);
+    }
+    splitPoints.push(pcm.durationSec);
+    measuredPauses.push(undefined);
+
+    // Trim only leading dead air before the chapter's first syllable and trailing dead air after the chapter's last syllable
+    // Internal cut points stay 100% contiguous (scene[i].masterEndSec === scene[i+1].masterStartSec) so Stage 5 plays unbroken audio.
+    const ampThresh = Math.max(0.008, Math.min(0.022, speechRms * 0.14));
+    let firstChapterSample = 0;
+    while (
+      firstChapterSample < pcm.samples.length &&
+      Math.abs(pcm.samples[firstChapterSample] / 32768) < ampThresh
+    ) {
+      firstChapterSample++;
+    }
+    let lastChapterSample = pcm.samples.length - 1;
+    while (
+      lastChapterSample > firstChapterSample &&
+      Math.abs(pcm.samples[lastChapterSample] / 32768) < ampThresh
+    ) {
+      lastChapterSample--;
+    }
+    const chapterLeadIn =
+      lastChapterSample > firstChapterSample
+        ? Math.max(0, firstChapterSample / pcm.numChannels / pcm.sampleRate - 0.08)
+        : 0;
+    const chapterTailOut =
+      lastChapterSample > firstChapterSample
+        ? Math.min(pcm.durationSec, lastChapterSample / pcm.numChannels / pcm.sampleRate + 0.14)
+        : pcm.durationSec;
+
+    if (splitPoints.length >= 2) {
+      splitPoints[0] = Math.min(chapterLeadIn, Math.max(0, splitPoints[1] - 0.8));
+      splitPoints[splitPoints.length - 1] = Math.max(
+        chapterTailOut,
+        Math.min(pcm.durationSec, splitPoints[splitPoints.length - 2] + 0.8)
+      );
+    }
+
+    let chapterUsedByAnyScene = false;
+
+    // Slice per-scene previews and bind each valid scene to its exact contiguous span inside the unbroken master track
+    for (let i = 0; i < preparedScenes.length; i++) {
+      const { scene } = preparedScenes[i];
+      const masterStart = Math.round(Math.max(0, splitPoints[i]) * 1000) / 1000;
+      const masterEnd = Math.round(Math.min(pcm.durationSec, splitPoints[i + 1]) * 1000) / 1000;
+      const expectedSec = estimateSpeechSecondsServer(scene.narrationText, params.language);
+
+      const isMonotonic =
+        masterStart >= 0 && masterEnd > masterStart + 0.8 && masterEnd <= pcm.durationSec + 0.05;
+      const spanDuration = masterEnd - masterStart;
+      const isDurationPlausible =
+        spanDuration >= Math.max(1.2, expectedSec * 0.35) &&
+        spanDuration <= Math.max(16.5, expectedSec * 2.4 + 2.5);
+
+      let sliceValid = false;
+      if (isMonotonic && isDurationPlausible) {
+        const sliced = slicePcmWithFade(pcm, masterStart, masterEnd);
+        if (sliced.rms >= Math.max(0.005, speechRms * 0.12)) {
+          const wavUrl = encodePcm16ToWavDataUrl(sliced.samples, pcm.sampleRate, pcm.numChannels);
+          results.push({
+            sceneId: scene.id,
+            audioDataUrl: wavUrl,
+            durationSec: Math.round(spanDuration * 100) / 100,
+            pauseAfterSec: measuredPauses[i],
+            masterTrackId: chapterTrackId,
+            masterStartSec: masterStart,
+            masterEndSec: masterEnd,
+            source: 'one-take',
+          });
+          chapterUsedByAnyScene = true;
+          sliceValid = true;
+        }
+      }
+
+      if (!sliceValid) {
+        // Safe pickup fallback so the user never gets a clipped or empty beat
+        const fallback = await generateSceneNarration({
+          text: scene.narrationText.trim(),
+          language: params.language,
+          voiceName: chosenVoice,
+          mood: scene.musicMood,
+          pronunciationGuide: [params.pronunciationGuide || '', scene.pronunciationNotes || '']
+            .filter(Boolean)
+            .join('\n'),
+        });
+        const buf = Buffer.from(fallback.audioDataUrl.replace(/^data:[^;]+;base64,/, ''), 'base64');
+        const fallbackPcm = parseWavPcm16(buf);
+        results.push({
+          sceneId: scene.id,
+          audioDataUrl: fallback.audioDataUrl,
+          durationSec: Math.round(fallbackPcm.durationSec * 100) / 100,
+          source: 'pickup-fallback',
+        });
+      }
+    }
+
+    if (chapterUsedByAnyScene) {
+      masterTracks.push({
+        id: chapterTrackId,
+        audioDataUrl: `data:audio/wav;base64,${chapterBase64}`,
+        durationSec: Math.round(pcm.durationSec * 100) / 100,
+      });
+    }
+  }
+
+  return {
+    chaptersCount: chapters.length,
+    masterTracks,
+    segments: results,
   };
 }
 

@@ -28,11 +28,14 @@ import {
   drawTitleCardFrame,
   exportStoryFilmWebm,
   getEffectiveSceneDuration,
+  getSceneOneTakeSpan,
+  isContiguousOneTakePair,
   loadImageElement,
   loadVideoElement,
 } from '../utils/cinemaEngine';
 import {
   MUSIC_MOOD_META,
+  computeMusicTransitionProfile,
   countReadyActiveMoodCues,
   getActiveProjectMoods,
   getMoodCueTrack,
@@ -77,18 +80,17 @@ export function StageScreeningRoom({
   const musicTargetRef = useRef<{
     isPlaying: boolean;
     isMuted: boolean;
-    targetKey: string | null;
-    targetVolume: number;
+    desiredVolumes: Record<string, number>;
   }>({
     isPlaying: false,
     isMuted: false,
-    targetKey: null,
-    targetVolume: 0,
+    desiredVolumes: {},
   });
   const mediaCacheRef = useRef<Map<string, HTMLImageElement | HTMLVideoElement>>(new Map());
   const exportAbortRef = useRef<AbortController | null>(null);
   const musicAbortRef = useRef<AbortController | null>(null);
   const narrationTimerRef = useRef<number | null>(null);
+  const narrationSourceKeyRef = useRef<string | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -105,7 +107,12 @@ export function StageScreeningRoom({
     const titleCardDuration = project.scenes.length > 0 ? TITLE_CARD_DURATION_SEC : 0;
     let cursor = titleCardDuration;
     const segments = project.scenes.map((scene, idx) => {
-      const duration = getEffectiveSceneDuration(scene, idx === project.scenes.length - 1);
+      const duration = getEffectiveSceneDuration(
+        scene,
+        idx === project.scenes.length - 1,
+        project.scenes[idx + 1] ?? null,
+        project.masterNarrationTracks
+      );
       const start = cursor;
       cursor += duration;
       return { scene, start, end: cursor, duration };
@@ -114,7 +121,7 @@ export function StageScreeningRoom({
     const totalDuration =
       segments.length > 0 ? Math.max(1, cursor + END_CARD_DURATION_SEC) : 1;
     return { titleCardDuration, segments, endCardStart, totalDuration };
-  }, [project.scenes]);
+  }, [project.scenes, project.masterNarrationTracks]);
 
   const isInTitleCard =
     timeline.segments.length > 0 && currentTime < timeline.titleCardDuration;
@@ -433,15 +440,43 @@ export function StageScreeningRoom({
       }
     }
 
-    // Narration audio sync per scene with brief breathing pause after visual cut
+    // Continuous narration playback: keep unbroken One-Take master track flowing across contiguous scenes
+    // without stopping/restarting, and seamlessly switch to standalone clips for single-beat pickups
     const narEl = narrationAudioRef.current;
     if (narEl) {
-      const sceneAudio =
-        !isInTitleCard && !isInEndCard ? activeSegment?.scene.narrationAudio : undefined;
-      const preRollSec = NARRATION_PREROLL_SEC;
-      if (isPlaying && sceneAudio) {
-        if (narEl.src !== sceneAudio) {
+      const activeScene = !isInTitleCard && !isInEndCard ? activeSegment?.scene : undefined;
+      const masterSpan = activeScene
+        ? getSceneOneTakeSpan(activeScene, project.masterNarrationTracks)
+        : null;
+
+      if (isPlaying && activeScene && masterSpan) {
+        const expectedMasterTime = masterSpan.startSec + sceneOffset;
+        const targetKey = `master:${masterSpan.trackId}`;
+        narEl.muted = isMuted;
+
+        if (expectedMasterTime >= masterSpan.endSec) {
+          narEl.pause();
+        } else if (
+          narrationSourceKeyRef.current === targetKey &&
+          !narEl.paused &&
+          Math.abs(narEl.currentTime - expectedMasterTime) < 0.35
+        ) {
+          // Already playing this exact unbroken master track in sync — keep flowing with zero glitch!
+        } else {
+          if (narrationSourceKeyRef.current !== targetKey) {
+            narEl.src = masterSpan.trackUrl;
+            narrationSourceKeyRef.current = targetKey;
+          }
+          narEl.currentTime = Math.max(0, expectedMasterTime);
+          narEl.play().catch(() => {});
+        }
+      } else if (isPlaying && activeScene?.narrationAudio) {
+        const sceneAudio = activeScene.narrationAudio;
+        const targetKey = `scene:${activeScene.id}:${sceneAudio.length}:${sceneAudio.slice(-20)}`;
+        const preRollSec = NARRATION_PREROLL_SEC;
+        if (narrationSourceKeyRef.current !== targetKey) {
           narEl.src = sceneAudio;
+          narrationSourceKeyRef.current = targetKey;
         }
         narEl.muted = isMuted;
         if (sceneOffset < preRollSec) {
@@ -479,18 +514,40 @@ export function StageScreeningRoom({
     isInEndCard,
     activeSegmentIndex,
     activeSegment?.scene.narrationAudio,
+    activeSegment?.scene.oneTakeTrackId,
+    activeSegment?.scene.oneTakeStartSec,
+    activeSegment?.scene.oneTakeEndSec,
+    project.masterNarrationTracks,
   ]);
 
-  // Pause outgoing video once the 0.9s dissolve window completes during live playback
+  // Pause outgoing video once the 0.9s dissolve window completes, and stop master audio at the end of a non-contiguous run
   useEffect(() => {
     if (!isPlaying) return;
-    if (!isInTitleCard && !isInEndCard && previousSegment && activeSegment) {
+    if (!isInTitleCard && !isInEndCard && activeSegment) {
       const sceneOffset = Math.max(0, currentTime - activeSegment.start);
-      const crossfadeWindow = Math.min(CROSSFADE_DURATION_SEC, activeSegment.duration * 0.35);
-      if (sceneOffset >= crossfadeWindow) {
-        const prevVis = getSceneVisual(previousSegment.scene.id);
-        if (prevVis instanceof HTMLVideoElement && !prevVis.paused) {
-          prevVis.pause();
+      if (previousSegment) {
+        const crossfadeWindow = Math.min(CROSSFADE_DURATION_SEC, activeSegment.duration * 0.35);
+        if (sceneOffset >= crossfadeWindow) {
+          const prevVis = getSceneVisual(previousSegment.scene.id);
+          if (prevVis instanceof HTMLVideoElement && !prevVis.paused) {
+            prevVis.pause();
+          }
+        }
+      }
+      const masterSpan = getSceneOneTakeSpan(activeSegment.scene, project.masterNarrationTracks);
+      if (masterSpan) {
+        const nextSeg = timeline.segments[activeSegmentIndex + 1];
+        const continuesNext = isContiguousOneTakePair(
+          activeSegment.scene,
+          nextSeg?.scene,
+          project.masterNarrationTracks
+        );
+        if (!continuesNext) {
+          const spanLen = masterSpan.endSec - masterSpan.startSec;
+          const narEl = narrationAudioRef.current;
+          if (narEl && !narEl.paused && sceneOffset >= spanLen) {
+            narEl.pause();
+          }
         }
       }
     } else if (isInEndCard) {
@@ -503,7 +560,18 @@ export function StageScreeningRoom({
         }
       }
     }
-  }, [currentTime, isPlaying, isInTitleCard, isInEndCard, previousSegment, activeSegment, timeline.endCardStart, timeline.segments]);
+  }, [
+    currentTime,
+    isPlaying,
+    isInTitleCard,
+    isInEndCard,
+    previousSegment,
+    activeSegment,
+    activeSegmentIndex,
+    timeline.endCardStart,
+    timeline.segments,
+    project.masterNarrationTracks,
+  ]);
 
   // Compute current target emotional music cue & live mix volume
   useEffect(() => {
@@ -529,10 +597,18 @@ export function StageScreeningRoom({
       Math.min(0.85, hasVoice ? project.musicVolume * 0.45 : project.musicVolume * 0.75)
     );
 
-    let targetVolume = baseVol;
+    const smoothstep = (t: number) => {
+      const c = Math.max(0, Math.min(1, t));
+      return c * c * (3 - 2 * c);
+    };
+
+    const desiredVolumes: Record<string, number> = {};
+
     if (isInTitleCard) {
       const titleFade = Math.max(0.15, Math.min(1, currentTime / 1.0));
-      targetVolume = project.musicVolume * 0.72 * titleFade;
+      if (resolvedTrack) {
+        desiredVolumes[resolvedTrack.key] = project.musicVolume * 0.72 * titleFade;
+      }
     } else if (isInEndCard) {
       const endProgress = Math.max(
         0,
@@ -540,14 +616,75 @@ export function StageScreeningRoom({
       );
       const fadeFactor =
         endProgress <= 0.2 ? 1 : Math.max(0, 1 - (endProgress - 0.2) / 0.8);
-      targetVolume = baseVol * fadeFactor;
+      if (resolvedTrack) {
+        desiredVolumes[resolvedTrack.key] = baseVol * fadeFactor;
+      }
+    } else if (activeSegment && resolvedTrack) {
+      const currMood = getSceneMusicMood(activeSegment.scene);
+      const elapsedInScene = Math.max(0, currentTime - activeSegment.start);
+      const remainingInScene = Math.max(0, activeSegment.end - currentTime);
+
+      let currGain = 1;
+
+      // 1. Incoming transition from previous scene if mood track changed
+      const prevTrack = previousSegment
+        ? resolveAudioForMood(project, getSceneMusicMood(previousSegment.scene))
+        : null;
+      if (previousSegment && prevTrack && prevTrack.key !== resolvedTrack.key) {
+        const prevMood = getSceneMusicMood(previousSegment.scene);
+        const enterProfile = computeMusicTransitionProfile(prevMood, currMood);
+
+        if (enterProfile.kind === 'v-fade') {
+          // Outgoing cue finishes its pre-cut taper smoothly over 0.55s, followed by a brief quiet breath,
+          // then the new emotional cue swells gently underneath over ~1.85s (happy & sad never clash!)
+          const postCutTailSec = 0.55;
+          if (elapsedInScene < postCutTailSec) {
+            const outFactor = 0.28 * (1 - smoothstep(elapsedInScene / postCutTailSec));
+            desiredVolumes[prevTrack.key] = baseVol * outFactor;
+          }
+          const swellStart = postCutTailSec + enterProfile.dipHoldSec;
+          if (elapsedInScene <= swellStart) {
+            currGain = 0;
+          } else {
+            currGain = smoothstep((elapsedInScene - swellStart) / enterProfile.fadeInSec);
+          }
+        } else if (enterProfile.kind === 'crossfade') {
+          // Gentle tonal shift: proportional musical overlap
+          const postCutTailSec = 1.45;
+          if (elapsedInScene < postCutTailSec) {
+            const outFactor = 0.62 * (1 - smoothstep(elapsedInScene / postCutTailSec));
+            desiredVolumes[prevTrack.key] = baseVol * outFactor;
+          }
+          currGain = smoothstep(elapsedInScene / enterProfile.fadeInSec);
+        }
+      }
+
+      // 2. Musical anticipation pre-taper before the upcoming scene if its mood changes
+      const nextSegment =
+        activeSegmentIndex < timeline.segments.length - 1
+          ? timeline.segments[activeSegmentIndex + 1]
+          : null;
+      const nextTrack = nextSegment
+        ? resolveAudioForMood(project, getSceneMusicMood(nextSegment.scene))
+        : null;
+      if (nextSegment && nextTrack && nextTrack.key !== resolvedTrack.key) {
+        const nextMood = getSceneMusicMood(nextSegment.scene);
+        const exitProfile = computeMusicTransitionProfile(currMood, nextMood);
+        const leadSec = Math.min(exitProfile.preLeadSec, Math.max(0.3, activeSegment.duration * 0.25));
+        if (leadSec > 0 && remainingInScene < leadSec) {
+          const t = smoothstep(1 - remainingInScene / leadSec);
+          const preCutFloor = exitProfile.kind === 'v-fade' ? 0.28 : 0.62;
+          currGain *= 1 - t * (1 - preCutFloor);
+        }
+      }
+
+      desiredVolumes[resolvedTrack.key] = Math.max(0, Math.min(0.85, baseVol * currGain));
     }
 
     musicTargetRef.current = {
       isPlaying,
       isMuted,
-      targetKey: resolvedTrack?.key ?? null,
-      targetVolume,
+      desiredVolumes,
     };
 
     if (!isPlaying) {
@@ -564,13 +701,15 @@ export function StageScreeningRoom({
     currentTime,
     timeline.endCardStart,
     timeline.segments,
-    activeSegment?.scene,
+    activeSegment,
+    activeSegmentIndex,
+    previousSegment,
     project.musicVolume,
     project.musicAudio,
     project.musicCues,
   ]);
 
-  // Smooth multi-mood audio crossfader loop during active playback
+  // Smooth proportional multi-mood audio mixer loop during active playback
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
@@ -579,25 +718,22 @@ export function StageScreeningRoom({
     const stepAudio = (now: number) => {
       const dt = Math.min(0.1, Math.max(0.008, (now - lastTs) / 1000));
       lastTs = now;
-      const { isMuted: muted, targetKey, targetVolume } = musicTargetRef.current;
-      const rampRate = dt / 0.85; // ~0.85s smooth crossfade between mood cues
+      const { isMuted: muted, desiredVolumes } = musicTargetRef.current;
+      // Exponential smoothing prevents clicks on seeks while accurately tracking the timeline envelope
+      const alpha = 1 - Math.exp(-dt / 0.14);
 
       musicPoolRef.current.forEach((el, key) => {
         el.muted = muted;
-        const desired = targetKey && key === targetKey ? Math.max(0, Math.min(1, targetVolume)) : 0;
+        const desired = Math.max(0, Math.min(0.85, desiredVolumes[key] ?? 0));
 
-        if (desired > 0.005 && el.paused) {
+        if (desired > 0.003 && el.paused) {
           el.play().catch(() => {});
         }
 
-        const diff = desired - el.volume;
-        if (Math.abs(diff) <= rampRate) {
-          el.volume = desired;
-        } else {
-          el.volume = Math.max(0, Math.min(1, el.volume + Math.sign(diff) * rampRate));
-        }
+        const nextVol = el.volume + (desired - el.volume) * alpha;
+        el.volume = Math.abs(desired - nextVol) < 0.0015 ? desired : Math.max(0, Math.min(1, nextVol));
 
-        if (desired === 0 && el.volume <= 0.004 && !el.paused) {
+        if (desired === 0 && el.volume <= 0.002 && !el.paused) {
           el.pause();
         }
       });
@@ -658,27 +794,48 @@ export function StageScreeningRoom({
       visual.currentTime = Math.min(offset, Math.max(0, clipDuration - 0.04));
     }
     const narEl = narrationAudioRef.current;
-    if (narEl && targetSeg.scene.narrationAudio && isPlaying) {
-      if (narEl.src !== targetSeg.scene.narrationAudio) {
-        narEl.src = targetSeg.scene.narrationAudio;
-      }
-      if (offset < preRollSec) {
-        narEl.pause();
-        narEl.currentTime = 0;
-        const waitMs = Math.max(0, Math.round((preRollSec - offset) * 1000));
-        narrationTimerRef.current = window.setTimeout(() => {
-          narrationTimerRef.current = null;
-          narEl.currentTime = 0;
-          narEl.play().catch(() => {});
-        }, waitMs);
-      } else {
-        const voiceOffset = Math.max(0, offset - preRollSec);
-        if (Number.isFinite(narEl.duration) && narEl.duration > 0 && voiceOffset >= narEl.duration) {
+    if (narEl && isPlaying) {
+      const masterSpan = getSceneOneTakeSpan(targetSeg.scene, project.masterNarrationTracks);
+      if (masterSpan) {
+        const targetKey = `master:${masterSpan.trackId}`;
+        if (narrationSourceKeyRef.current !== targetKey) {
+          narEl.src = masterSpan.trackUrl;
+          narrationSourceKeyRef.current = targetKey;
+        }
+        const targetMasterTime = masterSpan.startSec + offset;
+        if (targetMasterTime >= masterSpan.endSec) {
           narEl.pause();
         } else {
-          narEl.currentTime = voiceOffset;
+          narEl.currentTime = Math.max(0, targetMasterTime);
           narEl.play().catch(() => {});
         }
+      } else if (targetSeg.scene.narrationAudio) {
+        const sceneAudio = targetSeg.scene.narrationAudio;
+        const targetKey = `scene:${targetSeg.scene.id}:${sceneAudio.length}:${sceneAudio.slice(-20)}`;
+        if (narrationSourceKeyRef.current !== targetKey) {
+          narEl.src = sceneAudio;
+          narrationSourceKeyRef.current = targetKey;
+        }
+        if (offset < preRollSec) {
+          narEl.pause();
+          narEl.currentTime = 0;
+          const waitMs = Math.max(0, Math.round((preRollSec - offset) * 1000));
+          narrationTimerRef.current = window.setTimeout(() => {
+            narrationTimerRef.current = null;
+            narEl.currentTime = 0;
+            narEl.play().catch(() => {});
+          }, waitMs);
+        } else {
+          const voiceOffset = Math.max(0, offset - preRollSec);
+          if (Number.isFinite(narEl.duration) && narEl.duration > 0 && voiceOffset >= narEl.duration) {
+            narEl.pause();
+          } else {
+            narEl.currentTime = voiceOffset;
+            narEl.play().catch(() => {});
+          }
+        }
+      } else {
+        narEl.pause();
       }
     }
   };

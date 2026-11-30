@@ -25,11 +25,17 @@ import type {
 import {
   estimateSpeechSeconds,
   measureAudioDuration,
+  requestOneTakeNarrationSession,
   requestSceneNarration,
   requestSplitBeat,
   requestStoryboard,
 } from '../utils/apiClient';
 import { MUSIC_MOOD_META, MUSIC_MOOD_ORDER, normalizeSceneMusicMood } from '../utils/musicMoods';
+import {
+  isScenePronunciationOutdated,
+  normalizePronunciationGuide,
+  previewScenePronunciation,
+} from '../utils/pronunciationGuide';
 
 interface StageStoryBeatsProps {
   project: StoryProject;
@@ -50,6 +56,7 @@ const VOICE_OPTIONS: Array<{ id: VoiceName; label: string }> = [
 export function StageStoryBeats({ project, onUpdateProject, onNextStage }: StageStoryBeatsProps) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isBatchVoices, setIsBatchVoices] = useState(false);
+  const [voiceSessionNote, setVoiceSessionNote] = useState<string | null>(null);
   const [splittingSceneId, setSplittingSceneId] = useState<string | null>(null);
   const [sceneVoiceNotes, setSceneVoiceNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -58,13 +65,28 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
   const abortRef = useRef<AbortController | null>(null);
 
   const voicesReady = project.scenes.filter((s) => Boolean(s.narrationAudio)).length;
+  const isSceneGuideStale = (s: StoryScene) =>
+    isScenePronunciationOutdated({
+      narrationText: s.narrationText,
+      hasAudio: Boolean(s.narrationAudio),
+      recordedPronunciationGuide: s.recordedPronunciationGuide,
+      currentGuide: normalizePronunciationGuide(project.pronunciationGuide, s.pronunciationNotes),
+    });
+
+  const guideMatchedScenes = project.scenes.filter((s) => {
+    const g = normalizePronunciationGuide(project.pronunciationGuide, s.pronunciationNotes);
+    return g ? previewScenePronunciation(s.narrationText, g).isAffected : false;
+  });
+  const guideOutdatedScenes = project.scenes.filter(isSceneGuideStale);
+
   const allVoicesLocked =
     project.scenes.length > 0 &&
     project.scenes.every(
       (s) =>
         Boolean(s.narrationAudio) &&
         Boolean(s.narrationDurationSec && s.narrationDurationSec <= MAX_SINGLE_SHOT_VOICE_SEC) &&
-        (s.recordedNarrationText === undefined || s.recordedNarrationText === s.narrationText)
+        (s.recordedNarrationText === undefined || s.recordedNarrationText === s.narrationText) &&
+        !isSceneGuideStale(s)
     );
 
   const setSceneNote = (sceneId: string, note: string | null) => {
@@ -365,6 +387,10 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
     if (!scene.narrationText.trim()) return;
     updateScene(scene.id, { narrationStatus: 'generating', narrationError: undefined });
     setSceneNote(scene.id, 'Recording voiceover...');
+    const combinedGuide = normalizePronunciationGuide(
+      project.pronunciationGuide,
+      scene.pronunciationNotes
+    );
     try {
       const result = await requestSceneNarration(
         {
@@ -372,6 +398,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           language: project.language,
           voiceName: project.voiceName,
           mood: scene.musicMood,
+          pronunciationGuide: combinedGuide || undefined,
         },
         signal
       );
@@ -390,6 +417,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
             narrationAudio: result.audioDataUrl,
             narrationDurationSec: duration,
             recordedNarrationText: scene.narrationText,
+            recordedPronunciationGuide: combinedGuide,
           },
           duration,
           signal,
@@ -404,6 +432,10 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         narrationAudio: result.audioDataUrl,
         narrationDurationSec: duration,
         recordedNarrationText: scene.narrationText,
+        recordedPronunciationGuide: combinedGuide,
+        oneTakeTrackId: undefined,
+        oneTakeStartSec: undefined,
+        oneTakeEndSec: undefined,
         durationSec: lockedShotSec,
         narrationStatus: 'ready',
         narrationError: undefined,
@@ -430,7 +462,8 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
               !s.narrationDurationSec ||
               s.narrationDurationSec > MAX_SINGLE_SHOT_VOICE_SEC ||
               (s.recordedNarrationText !== undefined &&
-                s.recordedNarrationText !== s.narrationText))
+                s.recordedNarrationText !== s.narrationText) ||
+              isSceneGuideStale(s))
         )
       : project.scenes.filter((s) => s.narrationText.trim());
 
@@ -438,7 +471,9 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
 
     const controller = new AbortController();
     abortRef.current = controller;
+    setError(null);
     setIsBatchVoices(true);
+    setVoiceSessionNote('Recording beats per-scene with unified storyteller tone...');
     try {
       for (const scene of targets) {
         if (controller.signal.aborted) break;
@@ -446,6 +481,165 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
       }
     } finally {
       setIsBatchVoices(false);
+      setVoiceSessionNote(null);
+      abortRef.current = null;
+    }
+  };
+
+  const handleOneTakeSession = async () => {
+    const activeScenes = project.scenes.filter((s) => s.narrationText.trim());
+    if (activeScenes.length === 0) return;
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setError(null);
+    setIsBatchVoices(true);
+    setVoiceSessionNote(
+      'Recording continuous One-Take studio read and auto-slicing into per-scene takes...'
+    );
+
+    // Mark active scenes as generating
+    onUpdateProject((prev) => ({
+      ...prev,
+      scenes: prev.scenes.map((s) =>
+        s.narrationText.trim()
+          ? { ...s, narrationStatus: 'generating', narrationError: undefined }
+          : s
+      ),
+    }));
+
+    try {
+      const res = await requestOneTakeNarrationSession(
+        {
+          scenes: activeScenes.map((s) => ({
+            id: s.id,
+            title: s.title,
+            narrationText: s.narrationText,
+            musicMood: s.musicMood,
+            pronunciationNotes: s.pronunciationNotes,
+          })),
+          language: project.language,
+          voiceName: project.voiceName,
+          pronunciationGuide: project.pronunciationGuide?.trim() || undefined,
+        },
+        controller.signal
+      );
+
+      if (controller.signal.aborted) {
+        onUpdateProject((prev) => ({
+          ...prev,
+          scenes: prev.scenes.map((s) =>
+            s.narrationStatus === 'generating'
+              ? { ...s, narrationStatus: s.narrationAudio ? 'ready' : 'idle' }
+              : s
+          ),
+        }));
+        return;
+      }
+
+      // Keep exact server master-track span durations for One-Take scenes (so cuts align to the unbroken master WAV),
+      // and measure standalone browser duration only for pickup fallbacks
+      const measuredMap = new Map<
+        string,
+        {
+          audioDataUrl: string;
+          durationSec: number;
+          pauseAfterSec?: number;
+          masterTrackId?: string;
+          masterStartSec?: number;
+          masterEndSec?: number;
+        }
+      >();
+      for (const seg of res.segments) {
+        const hasMasterSpan =
+          Boolean(seg.masterTrackId) &&
+          typeof seg.masterStartSec === 'number' &&
+          typeof seg.masterEndSec === 'number' &&
+          seg.masterEndSec > seg.masterStartSec;
+        const safeDur = hasMasterSpan
+          ? Math.round((seg.masterEndSec! - seg.masterStartSec!) * 100) / 100
+          : (await measureAudioDuration(seg.audioDataUrl)) || seg.durationSec;
+        measuredMap.set(seg.sceneId, {
+          audioDataUrl: seg.audioDataUrl,
+          durationSec: safeDur,
+          pauseAfterSec: seg.pauseAfterSec,
+          masterTrackId: hasMasterSpan ? seg.masterTrackId : undefined,
+          masterStartSec: hasMasterSpan ? seg.masterStartSec : undefined,
+          masterEndSec: hasMasterSpan ? seg.masterEndSec : undefined,
+        });
+      }
+
+      const nextMasterTracks: Record<string, string> = {};
+      for (const trk of res.masterTracks || []) {
+        if (trk.id && trk.audioDataUrl) {
+          nextMasterTracks[trk.id] = trk.audioDataUrl;
+        }
+      }
+
+      const overLengthScenes: Array<{ scene: StoryScene; duration: number }> = [];
+
+      onUpdateProject((prev) => ({
+        ...prev,
+        masterNarrationTracks:
+          Object.keys(nextMasterTracks).length > 0 ? nextMasterTracks : undefined,
+        scenes: prev.scenes.map((s) => {
+          const item = measuredMap.get(s.id);
+          if (!item) {
+            return s.narrationStatus === 'generating'
+              ? { ...s, narrationStatus: s.narrationAudio ? 'ready' : 'idle' }
+              : s;
+          }
+          const lockedShotSec = Math.max(3, Math.min(15, Math.ceil(item.durationSec + 1.0)));
+          const effectiveGuide = normalizePronunciationGuide(
+            prev.pronunciationGuide,
+            s.pronunciationNotes
+          );
+          const updated: StoryScene = {
+            ...s,
+            narrationAudio: item.audioDataUrl,
+            narrationDurationSec: item.durationSec,
+            recordedNarrationText: s.narrationText,
+            recordedPronunciationGuide: effectiveGuide,
+            oneTakeTrackId: item.masterTrackId,
+            oneTakeStartSec: item.masterStartSec,
+            oneTakeEndSec: item.masterEndSec,
+            pauseAfterSec: item.pauseAfterSec,
+            durationSec: lockedShotSec,
+            narrationStatus: 'ready',
+            narrationError: undefined,
+          };
+          if (item.durationSec > MAX_SINGLE_SHOT_VOICE_SEC) {
+            overLengthScenes.push({ scene: updated, duration: item.durationSec });
+          }
+          return updated;
+        }),
+        updatedAt: Date.now(),
+      }));
+
+      // Automatically split any beat whose sliced voiceover exceeded the 15s single-shot ceiling
+      for (const item of overLengthScenes) {
+        if (controller.signal.aborted) break;
+        await autoSplitOverLengthVoiceBeat(item.scene, item.duration, controller.signal, 0);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'One-Take narration session failed. You can retry or use Record Per-Scene.'
+        );
+      }
+      onUpdateProject((prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((s) =>
+          s.narrationStatus === 'generating'
+            ? { ...s, narrationStatus: s.narrationAudio ? 'ready' : 'idle' }
+            : s
+        ),
+      }));
+    } finally {
+      setIsBatchVoices(false);
+      setVoiceSessionNote(null);
       abortRef.current = null;
     }
   };
@@ -808,8 +1002,8 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
       </section>
 
       {/* Audio-First Voiceover & Beat Lock Bar */}
-      <section className="rounded-2xl border border-[#E4E1DA] bg-white p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-4">
+      <section className="rounded-2xl border border-[#E4E1DA] bg-white p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
               <h2 className="font-display text-lg font-semibold text-[#18181B]">
@@ -823,61 +1017,133 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
               )}
             </div>
             <p className="text-xs text-[#57534E]">
-              Record narration now to measure exact shot lengths. Beats over 15s split automatically before you draw illustrations.
+              Record in one continuous studio read (auto-sliced into per-scene takes) or record per-scene. Any single beat can be re-recorded as a pickup later.
             </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <label htmlFor="stage1-voice-persona" className="text-xs font-medium text-[#57534E]">
+                Narrator
+              </label>
+              <select
+                id="stage1-voice-persona"
+                value={project.voiceName}
+                onChange={(e) =>
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    voiceName: e.target.value as VoiceName,
+                    updatedAt: Date.now(),
+                  }))
+                }
+                className="rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs font-medium text-[#18181B]"
+              >
+                {VOICE_OPTIONS.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {isBatchVoices ? (
+              <button
+                type="button"
+                onClick={() => abortRef.current?.abort()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D63A2A] bg-white px-4 py-2 text-xs font-medium text-[#D63A2A] cursor-pointer"
+              >
+                <Square className="h-3.5 w-3.5" />
+                Stop Recording
+              </button>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isGenerating || project.scenes.length === 0}
+                  onClick={handleOneTakeSession}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#D63A2A] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                  Record One-Take Session
+                </button>
+                <button
+                  type="button"
+                  disabled={isGenerating || project.scenes.length === 0}
+                  onClick={() => handleBatchVoices(!allVoicesLocked)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E1DA] bg-white px-3.5 py-2 text-xs font-medium text-[#18181B] hover:bg-[#F2F0EB] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                  {allVoicesLocked ? 'Re-record Per-Scene' : 'Record Per-Scene'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <label htmlFor="stage1-voice-persona" className="text-xs font-medium text-[#57534E]">
-              Narrator
+        {/* Pronunciation Guide (TTS-only override & phonetic hints; captions stay unchanged) */}
+        <div className="space-y-2 border-t border-[#E4E1DA] pt-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+            <label
+              htmlFor="stage1-pronunciation-guide"
+              className="text-xs font-medium text-[#57534E] whitespace-nowrap shrink-0"
+            >
+              Pronunciation Guide
             </label>
-            <select
-              id="stage1-voice-persona"
-              value={project.voiceName}
+            <input
+              id="stage1-pronunciation-guide"
+              type="text"
+              value={project.pronunciationGuide ?? ''}
               onChange={(e) =>
                 onUpdateProject((prev) => ({
                   ...prev,
-                  voiceName: e.target.value as VoiceName,
+                  pronunciationGuide: e.target.value,
                   updatedAt: Date.now(),
                 }))
               }
-              className="rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs font-medium text-[#18181B]"
-            >
-              {VOICE_OPTIONS.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
+              placeholder={
+                project.language === 'zh'
+                  ? 'Use A=B homophone swaps for reliable TTS overrides (captions stay unchanged), e.g. 生僻字=同音字'
+                  : 'Use A=B spoken replacements for reliable TTS overrides (captions stay unchanged), e.g. word=spoken-form'
+              }
+              className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-1.5 text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+            />
           </div>
 
-          {isBatchVoices ? (
-            <button
-              type="button"
-              onClick={() => abortRef.current?.abort()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#D63A2A] bg-white px-4 py-2 text-xs font-medium text-[#D63A2A] cursor-pointer"
-            >
-              <Square className="h-3.5 w-3.5" />
-              Stop Recording
-            </button>
-          ) : (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={isGenerating || project.scenes.length === 0}
-                onClick={() => handleBatchVoices(!allVoicesLocked)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-4 py-2 text-xs font-medium text-white hover:bg-[#D63A2A] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Mic className="h-3.5 w-3.5" />
-                {allVoicesLocked
-                  ? 'Re-record All Voiceovers'
-                  : '2. Generate Voiceovers & Lock Beats'}
-              </button>
+          {(project.pronunciationGuide?.trim() || guideOutdatedScenes.length > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E]">
+              <span>
+                {guideMatchedScenes.length > 0
+                  ? `Matches ${guideMatchedScenes.length} ${guideMatchedScenes.length === 1 ? 'beat' : 'beats'} (${guideMatchedScenes.map((s) => String(s.index).padStart(2, '0')).join(', ')}).`
+                  : 'No beats currently match these pronunciation entries.'}
+                {guideOutdatedScenes.length > 0
+                  ? ` ${guideOutdatedScenes.length} recorded ${guideOutdatedScenes.length === 1 ? 'beat needs' : 'beats need'} re-recording to apply changes.`
+                  : guideMatchedScenes.length > 0 && voicesReady > 0
+                    ? ' All matched recordings are up to date.'
+                    : ''}
+              </span>
+
+              {guideOutdatedScenes.length > 0 && !isBatchVoices && (
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() => handleBatchVoices(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#D63A2A] bg-white px-2.5 py-1 text-[11px] font-medium text-[#D63A2A] hover:bg-[#D63A2A]/5 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                >
+                  <Mic className="h-3 w-3" />
+                  Re-record {guideOutdatedScenes.length} affected{' '}
+                  {guideOutdatedScenes.length === 1 ? 'beat' : 'beats'}
+                </button>
+              )}
             </div>
           )}
         </div>
+
+        {voiceSessionNote && (
+          <div className="flex items-center gap-2 text-xs font-medium text-[#18181B]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D63A2A] shrink-0" />
+            <span>{voiceSessionNote}</span>
+          </div>
+        )}
       </section>
 
       {/* Editable Scene Beats */}
@@ -913,6 +1179,15 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
                 scene.recordedNarrationText !== undefined &&
                 scene.recordedNarrationText !== scene.narrationText
             );
+            const sceneEffectiveGuide = normalizePronunciationGuide(
+              project.pronunciationGuide,
+              scene.pronunciationNotes
+            );
+            const pronunciationPreview = previewScenePronunciation(
+              scene.narrationText,
+              sceneEffectiveGuide
+            );
+            const pronunciationOutdated = isSceneGuideStale(scene);
             const willAutoSplit = hasRecordedVoice
               ? scene.narrationDurationSec! > MAX_SINGLE_SHOT_VOICE_SEC
               : estSpeechSec > 14;
@@ -1037,17 +1312,21 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
                           className={`font-mono text-[11px] tabular-nums ${
                             willAutoSplit
                               ? 'font-medium text-[#D63A2A]'
-                              : hasRecordedVoice && !scriptEditedSinceRecording
-                                ? 'font-medium text-[#2B7A4B]'
-                                : 'text-[#57534E]'
+                              : pronunciationOutdated
+                                ? 'font-medium text-[#B45309]'
+                                : hasRecordedVoice && !scriptEditedSinceRecording
+                                  ? 'font-medium text-[#2B7A4B]'
+                                  : 'text-[#57534E]'
                           }`}
                         >
                           {hasRecordedVoice
                             ? scriptEditedSinceRecording
                               ? `${scene.narrationDurationSec!.toFixed(1)}s recorded · script edited`
-                              : willAutoSplit
-                                ? `${scene.narrationDurationSec!.toFixed(1)}s voice · will auto-split`
-                                : `${scene.narrationDurationSec!.toFixed(1)}s voice locked`
+                              : pronunciationOutdated
+                                ? `${scene.narrationDurationSec!.toFixed(1)}s recorded · guide updated`
+                                : willAutoSplit
+                                  ? `${scene.narrationDurationSec!.toFixed(1)}s voice · will auto-split`
+                                  : `${scene.narrationDurationSec!.toFixed(1)}s voice locked`
                             : willAutoSplit
                               ? `~${estSpeechSec}s est. · auto-splits on voiceover`
                               : `~${estSpeechSec}s est.`}
@@ -1059,6 +1338,17 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
                         onChange={(e) => updateScene(scene.id, { narrationText: e.target.value })}
                         className="w-full rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] px-3 py-2 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
                       />
+                      {pronunciationPreview.isAffected && (
+                        <p className="text-[11px] text-[#57534E]">
+                          <span className="font-medium text-[#18181B]">TTS guide:</span>{' '}
+                          {[
+                            ...pronunciationPreview.matchedOverrides.map(
+                              (ov) => `${ov.from} → ${ov.to}`
+                            ),
+                            ...pronunciationPreview.matchedHints,
+                          ].join(' · ')}
+                        </p>
+                      )}
                     </div>
 
                     <div className="space-y-1">
@@ -1164,7 +1454,12 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
                         {voiceNote}
                       </span>
                     ) : scene.narrationAudio ? (
-                      <audio controls src={scene.narrationAudio} className="h-9 w-full max-w-md" />
+                      <audio
+                        key={`${scene.id}-${scene.narrationAudio.length}-${scene.narrationAudio.slice(-24)}`}
+                        controls
+                        src={scene.narrationAudio}
+                        className="h-9 w-full max-w-md"
+                      />
                     ) : (
                       <span className="text-xs text-[#57534E]">
                         Record voiceover to lock this beat’s exact shot duration (&le;15s).

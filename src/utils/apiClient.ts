@@ -207,10 +207,46 @@ export function requestSceneNarration(
     language: StoryLanguage;
     voiceName: VoiceName;
     mood?: SceneMusicMood;
+    pronunciationGuide?: string;
   },
   signal?: AbortSignal
 ) {
   return postJson<{ audioDataUrl: string }>('/api/pipeline/narration', params, signal);
+}
+
+export function requestOneTakeNarrationSession(
+  params: {
+    scenes: Array<{
+      id: string;
+      title: string;
+      narrationText: string;
+      musicMood?: SceneMusicMood;
+      pronunciationNotes?: string;
+    }>;
+    language: StoryLanguage;
+    voiceName: VoiceName;
+    pronunciationGuide?: string;
+  },
+  signal?: AbortSignal
+) {
+  return postJson<{
+    chaptersCount: number;
+    masterTracks?: Array<{
+      id: string;
+      audioDataUrl: string;
+      durationSec: number;
+    }>;
+    segments: Array<{
+      sceneId: string;
+      audioDataUrl: string;
+      durationSec: number;
+      pauseAfterSec?: number;
+      masterTrackId?: string;
+      masterStartSec?: number;
+      masterEndSec?: number;
+      source: 'one-take' | 'pickup-fallback';
+    }>;
+  }>('/api/pipeline/narration-session', params, signal);
 }
 
 export function requestAcousticMusic(

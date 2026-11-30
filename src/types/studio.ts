@@ -77,6 +77,12 @@ export interface StoryScene {
   narrationAudio?: string;
   narrationDurationSec?: number;
   recordedNarrationText?: string;
+  recordedPronunciationGuide?: string;
+  oneTakeTrackId?: string;
+  oneTakeStartSec?: number;
+  oneTakeEndSec?: number;
+  pauseAfterSec?: number;
+  pronunciationNotes?: string;
   narrationStatus: AssetStatus;
   narrationError?: string;
 }
@@ -110,6 +116,8 @@ export interface StoryProject {
   groundingSources?: GroundingSource[];
   groundingTrace?: GroundingTrace;
   voiceName: VoiceName;
+  pronunciationGuide?: string;
+  masterNarrationTracks?: Record<string, string>;
   imageQuality: ImageQualityTier;
   videoClipDuration: VideoDurationMode;
   styleProfile: StyleProfile;

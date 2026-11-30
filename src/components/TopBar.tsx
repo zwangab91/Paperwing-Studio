@@ -22,6 +22,11 @@ export function TopBar({
       onClick: onSelectGallery,
     },
     {
+      label: 'Auto Produce',
+      isActive: activeView === 'workspace' && activeStage === 'auto',
+      onClick: () => onSelectStage('auto'),
+    },
+    {
       label: 'Pipeline',
       isActive: activeView === 'workspace' && (activeStage === 'story' || activeStage === 'keyframes' || activeStage === 'motion'),
       onClick: () => onSelectStage('story'),

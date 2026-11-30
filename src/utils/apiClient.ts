@@ -62,14 +62,17 @@ export interface StoryboardApiResponse {
   }>;
 }
 
-export function requestStoryboard(params: {
-  title: string;
-  nativeTitle: string;
-  language: StoryLanguage;
-  sourceText: string;
-  useSearchGrounding?: boolean;
-}) {
-  return postJson<StoryboardApiResponse>('/api/pipeline/storyboard', params);
+export function requestStoryboard(
+  params: {
+    title: string;
+    nativeTitle: string;
+    language: StoryLanguage;
+    sourceText: string;
+    useSearchGrounding?: boolean;
+  },
+  signal?: AbortSignal
+) {
+  return postJson<StoryboardApiResponse>('/api/pipeline/storyboard', params, signal);
 }
 
 export function requestExtractCast(

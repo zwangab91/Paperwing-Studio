@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CustomStoryModal } from './components/CustomStoryModal';
 import { PilotGallery } from './components/PilotGallery';
 import { PipelineRail } from './components/PipelineRail';
+import { StageAutoProduce } from './components/StageAutoProduce';
 import { StageKeyframes } from './components/StageKeyframes';
 import { StageMotionAudio } from './components/StageMotionAudio';
 import { StageScreeningRoom } from './components/StageScreeningRoom';
@@ -10,6 +11,11 @@ import { StageStyleBible } from './components/StageStyleBible';
 import { TopBar } from './components/TopBar';
 import { createInitialPilotProjects } from './data/pilotStories';
 import type { StageId, StoryLanguage, StoryProject } from './types/studio';
+import {
+  runAutoEndToEndPipeline,
+  type AutoPipelineMode,
+  type AutoPipelineRunState,
+} from './utils/autoPipelineRunner';
 import {
   deleteProjectFromDb,
   loadSavedProjects,
@@ -22,6 +28,18 @@ export default function App() {
   const [activeView, setActiveView] = useState<'gallery' | 'workspace'>('gallery');
   const [activeStage, setActiveStage] = useState<StageId>('story');
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+  const [autoRunState, setAutoRunState] = useState<AutoPipelineRunState | null>(null);
+  const [openScreeningOnComplete, setOpenScreeningOnComplete] = useState(true);
+
+  const autoAbortRef = useRef<AbortController | null>(null);
+  const projectsRef = useRef<StoryProject[]>(projects);
+  projectsRef.current = projects;
+  const activeProjectIdRef = useRef<string>(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+  const activeStageRef = useRef<StageId>(activeStage);
+  activeStageRef.current = activeStage;
+  const openScreeningRef = useRef<boolean>(openScreeningOnComplete);
+  openScreeningRef.current = openScreeningOnComplete;
 
   // Hydrate persisted projects from IndexedDB on mount
   useEffect(() => {
@@ -198,15 +216,57 @@ export default function App() {
     [projects, activeProjectId]
   );
 
-  const handleUpdateActiveProject = (updater: (prev: StoryProject) => StoryProject) => {
+  const updateProjectById = (
+    projectId: string,
+    updater: (prev: StoryProject) => StoryProject
+  ) => {
     setProjects((prevList) =>
       prevList.map((proj) => {
-        if (proj.id !== activeProject.id) return proj;
+        if (proj.id !== projectId) return proj;
         const updated = updater(proj);
         void saveProjectToDb(updated);
         return updated;
       })
     );
+  };
+
+  const handleUpdateActiveProject = (updater: (prev: StoryProject) => StoryProject) => {
+    updateProjectById(activeProject.id, updater);
+  };
+
+  const handleStopAutoPipeline = () => {
+    autoAbortRef.current?.abort();
+  };
+
+  const handleStartAutoPipeline = (mode: AutoPipelineMode) => {
+    if (autoRunState?.status === 'running') return;
+    const targetProject =
+      projectsRef.current.find((p) => p.id === activeProject.id) || activeProject;
+    const controller = new AbortController();
+    autoAbortRef.current = controller;
+
+    void runAutoEndToEndPipeline({
+      initialProject: targetProject,
+      mode,
+      signal: controller.signal,
+      updateProject: (updater) => updateProjectById(targetProject.id, updater),
+      onProgress: (nextState) => {
+        setAutoRunState(nextState);
+      },
+    }).then((finalState) => {
+      if (autoAbortRef.current === controller) {
+        autoAbortRef.current = null;
+      }
+      if (
+        finalState.status === 'completed' &&
+        !finalState.hadWarnings &&
+        openScreeningRef.current &&
+        activeProjectIdRef.current === targetProject.id &&
+        activeStageRef.current === 'auto'
+      ) {
+        setActiveStage('screening');
+      }
+    });
   };
 
   const handleOpenProject = (projectId: string, stage: StageId = 'story') => {
@@ -292,6 +352,10 @@ export default function App() {
   };
 
   const handleDeleteCustomProject = (projectId: string) => {
+    if (autoRunState?.projectId === projectId) {
+      autoAbortRef.current?.abort();
+      setAutoRunState(null);
+    }
     setProjects((prev) => prev.filter((p) => p.id !== projectId));
     void deleteProjectFromDb(projectId);
     if (activeProjectId === projectId) {
@@ -300,6 +364,10 @@ export default function App() {
   };
 
   const handleResetPilot = (projectId: string) => {
+    if (autoRunState?.projectId === projectId) {
+      autoAbortRef.current?.abort();
+      setAutoRunState(null);
+    }
     const freshPilots = createInitialPilotProjects();
     const fresh = freshPilots.find((p) => p.id === projectId);
     if (!fresh) return;
@@ -335,12 +403,29 @@ export default function App() {
             projects={projects}
             activeProject={activeProject}
             activeStage={activeStage}
+            isAutoRunning={
+              autoRunState?.status === 'running' && autoRunState.projectId === activeProject.id
+            }
             onSelectProject={(id) => setActiveProjectId(id)}
             onSelectStage={(stage) => setActiveStage(stage)}
             onResetPilot={handleResetPilot}
           />
 
           <main className="flex-1 min-w-0 px-6 py-8 lg:px-10 lg:py-10">
+            {activeStage === 'auto' && (
+              <StageAutoProduce
+                project={activeProject}
+                runState={autoRunState}
+                openScreeningOnComplete={openScreeningOnComplete}
+                onToggleOpenScreening={setOpenScreeningOnComplete}
+                onUpdateProject={handleUpdateActiveProject}
+                onStartPipeline={handleStartAutoPipeline}
+                onStopPipeline={handleStopAutoPipeline}
+                onJumpToStage={(stage) => setActiveStage(stage)}
+                onSelectProject={(projectId) => setActiveProjectId(projectId)}
+              />
+            )}
+
             {activeStage === 'story' && (
               <StageStoryBeats
                 project={activeProject}

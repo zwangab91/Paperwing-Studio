@@ -1,6 +1,6 @@
 export type StoryLanguage = 'en' | 'zh';
 
-export type StageId = 'story' | 'style' | 'keyframes' | 'motion' | 'screening';
+export type StageId = 'auto' | 'story' | 'style' | 'keyframes' | 'motion' | 'screening';
 
 export type CaptionMode = 'native' | 'bilingual' | 'en' | 'zh' | 'off';
 

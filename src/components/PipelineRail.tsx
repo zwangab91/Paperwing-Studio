@@ -1,10 +1,11 @@
-import { Check, ChevronDown, RotateCcw } from 'lucide-react';
+import { Check, ChevronDown, Loader2, RotateCcw, Zap } from 'lucide-react';
 import type { StageId, StoryProject } from '../types/studio';
 
 interface PipelineRailProps {
   projects: StoryProject[];
   activeProject: StoryProject;
   activeStage: StageId;
+  isAutoRunning?: boolean;
   onSelectProject: (projectId: string) => void;
   onSelectStage: (stage: StageId) => void;
   onResetPilot: (projectId: string) => void;
@@ -14,6 +15,7 @@ export function PipelineRail({
   projects,
   activeProject,
   activeStage,
+  isAutoRunning = false,
   onSelectProject,
   onSelectStage,
   onResetPilot,
@@ -78,6 +80,8 @@ export function PipelineRail({
     },
   ];
 
+  const allManualComplete = stages.every((s) => s.complete);
+
   return (
     <aside className="w-full lg:w-[260px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E4E1DA] bg-[#F2F0EB]/60 p-5 space-y-6">
       {/* Story selector */}
@@ -123,8 +127,47 @@ export function PipelineRail({
         </p>
       </div>
 
-      {/* Numbered pipeline navigation */}
+      {/* Pipeline navigation */}
       <nav className="space-y-1" aria-label="Pipeline stages">
+        {/* 1-Click Auto Produce tab */}
+        <div className="pb-2 mb-2 border-b border-[#E4E1DA]">
+          <button
+            type="button"
+            onClick={() => onSelectStage('auto')}
+            className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#D63A2A] ${
+              activeStage === 'auto'
+                ? 'bg-white text-[#18181B] border border-[#E4E1DA]'
+                : 'text-[#57534E] hover:bg-white/60 hover:text-[#18181B] border border-transparent'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {isAutoRunning ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D63A2A] shrink-0" />
+              ) : (
+                <Zap
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    activeStage === 'auto' ? 'text-[#D63A2A]' : 'text-[#57534E]'
+                  }`}
+                />
+              )}
+              <span className="text-sm font-medium truncate">Auto Produce</span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span
+                className={`font-mono text-[11px] tabular-nums ${
+                  isAutoRunning ? 'text-[#D63A2A] font-medium' : 'text-[#57534E]'
+                }`}
+              >
+                {isAutoRunning ? 'Running' : '1-Click'}
+              </span>
+              {!isAutoRunning && allManualComplete && (
+                <Check className="h-3.5 w-3.5 text-[#2B7A4B]" aria-label="Completed" />
+              )}
+            </div>
+          </button>
+        </div>
+
         {stages.map((stage) => {
           const isActive = activeStage === stage.id;
           return (

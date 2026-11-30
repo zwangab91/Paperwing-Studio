@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import {
@@ -342,6 +344,138 @@ async function startServer() {
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
+
+  // Stage 5: Transcode browser-recorded WebM to iPhone/iMessage/QuickTime-compatible MP4 (H.264 + AAC + faststart)
+  app.post(
+    '/api/export/mp4',
+    express.raw({
+      type: ['video/webm', 'video/mp4', 'application/octet-stream'],
+      limit: '250mb',
+    }),
+    async (req, res) => {
+      const payload = req.body;
+      if (!Buffer.isBuffer(payload) || payload.length < 16) {
+        res.status(400).json({ error: 'Invalid or empty video payload.' });
+        return;
+      }
+
+      const isEbmlWebm =
+        payload[0] === 0x1a &&
+        payload[1] === 0x45 &&
+        payload[2] === 0xdf &&
+        payload[3] === 0xa3;
+      const isIsoMp4 = payload.subarray(4, 8).toString('ascii') === 'ftyp';
+      if (!isEbmlWebm && !isIsoMp4) {
+        res.status(400).json({ error: 'Unsupported video container format.' });
+        return;
+      }
+
+      const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'paperwing-mp4-'));
+      const inputPath = path.join(tmpDir, isIsoMp4 ? 'input.mp4' : 'input.webm');
+      const outputPath = path.join(tmpDir, 'output.mp4');
+
+      try {
+        await fs.promises.writeFile(inputPath, payload);
+
+        await new Promise<void>((resolve, reject) => {
+          const ffmpegArgs = [
+            '-y',
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-fflags',
+            '+genpts',
+            '-i',
+            inputPath,
+            '-c:v',
+            'libx264',
+            '-preset',
+            'veryfast',
+            '-crf',
+            '19',
+            '-profile:v',
+            'high',
+            '-level',
+            '4.0',
+            '-pix_fmt',
+            'yuv420p',
+            '-vsync',
+            'cfr',
+            '-r',
+            '30',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '192k',
+            '-ar',
+            '48000',
+            '-ac',
+            '2',
+            '-af',
+            'aresample=async=1:first_pts=0',
+            '-shortest',
+            '-movflags',
+            '+faststart',
+            outputPath,
+          ];
+
+          const child = spawn('ffmpeg', ffmpegArgs, {
+            shell: false,
+            stdio: ['ignore', 'ignore', 'pipe'],
+          });
+
+          let stderr = '';
+          child.stderr.on('data', (chunk: Buffer) => {
+            if (stderr.length < 4096) {
+              stderr += chunk.toString('utf8');
+            }
+          });
+
+          const timeout = setTimeout(() => {
+            child.kill('SIGKILL');
+            reject(new Error('MP4 encoding timed out.'));
+          }, 120_000);
+
+          const onClientClose = () => {
+            if (!res.writableEnded && !child.killed) {
+              child.kill('SIGKILL');
+            }
+          };
+          res.once('close', onClientClose);
+
+          child.once('error', (err) => {
+            clearTimeout(timeout);
+            res.off('close', onClientClose);
+            reject(err);
+          });
+
+          child.once('close', (code) => {
+            clearTimeout(timeout);
+            res.off('close', onClientClose);
+            if (code === 0) {
+              resolve();
+            } else {
+              reject(new Error(stderr.trim() || `FFmpeg exited with code ${code}`));
+            }
+          });
+        });
+
+        const mp4Buffer = await fs.promises.readFile(outputPath);
+        if (!res.headersSent) {
+          res.setHeader('Content-Type', 'video/mp4');
+          res.setHeader('Cache-Control', 'no-store');
+          res.send(mp4Buffer);
+        }
+      } catch (error) {
+        if (!res.headersSent) {
+          const message = error instanceof Error ? error.message : 'MP4 conversion failed.';
+          res.status(500).json({ error: message });
+        }
+      } finally {
+        await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  );
 
   if (!isProduction) {
     const vite = await createViteServer({

@@ -847,6 +847,85 @@ export async function exportStoryFilmWebm(params: {
     recorder.onerror = () => reject(new Error('Video encoder failed during export.'));
   });
 
+  // Background-safe 30fps ticker (Web Worker timers are NOT paused when switching browser tabs)
+  const createBackgroundSafeTicker = () => {
+    let listener: (() => void) | null = null;
+    let worker: Worker | null = null;
+    let workerUrl: string | null = null;
+    let fallbackInterval: number | null = null;
+
+    const handleTick = () => {
+      if (listener) listener();
+    };
+
+    try {
+      const blob = new Blob(['setInterval(() => postMessage(0), 33);'], {
+        type: 'application/javascript',
+      });
+      workerUrl = URL.createObjectURL(blob);
+      worker = new Worker(workerUrl);
+      worker.onmessage = handleTick;
+    } catch {
+      fallbackInterval = window.setInterval(handleTick, 33);
+    }
+
+    return {
+      runUntil: (deadlineMs: number, onTick: (nowMs: number) => void) =>
+        new Promise<void>((resolve) => {
+          const step = () => {
+            if (signal.aborted) {
+              listener = null;
+              resolve();
+              return;
+            }
+            const nowMs = performance.now();
+            onTick(nowMs);
+            if (nowMs >= deadlineMs) {
+              listener = null;
+              resolve();
+            }
+          };
+          listener = step;
+          step();
+        }),
+      stop: () => {
+        listener = null;
+        if (worker) {
+          worker.terminate();
+          worker = null;
+        }
+        if (workerUrl) {
+          URL.revokeObjectURL(workerUrl);
+          workerUrl = null;
+        }
+        if (fallbackInterval !== null) {
+          window.clearInterval(fallbackInterval);
+          fallbackInterval = null;
+        }
+      },
+    };
+  };
+
+  const ticker = createBackgroundSafeTicker();
+
+  // Pre-draw frame 0 onto canvas BEFORE starting MediaRecorder so video & audio PTS both start at t = 0
+  const firstAsset = sceneAssets[0];
+  if (firstAsset.visual instanceof HTMLVideoElement) {
+    firstAsset.visual.pause();
+    firstAsset.visual.currentTime = 0;
+  }
+  drawTitleCardFrame({
+    ctx,
+    storyTitle: project.title,
+    nativeTitle: project.nativeTitle,
+    language: project.language,
+    captionMode: project.captionMode,
+    titleProgress: 0,
+    firstScene: firstAsset.scene,
+    firstMediaElement: firstAsset.visual,
+    isPlaying: true,
+  });
+
   // Start all decoded mood tracks silently at t = 0 so crossfades are sample-accurate and click-free
   for (const track of decodedMusicTracks.values()) {
     track.source.start();
@@ -858,15 +937,11 @@ export async function exportStoryFilmWebm(params: {
     TITLE_CARD_DURATION_SEC +
     sceneAssets.reduce((sum, item) => sum + item.durationSec, 0) +
     END_CARD_DURATION_SEC;
+  const exportOriginMs = performance.now();
   let elapsedBeforeSegment = 0;
 
   try {
     // 1. Opening Storybook Title Card + gentle musical prelude
-    const firstAsset = sceneAssets[0];
-    if (firstAsset.visual instanceof HTMLVideoElement) {
-      firstAsset.visual.pause();
-      firstAsset.visual.currentTime = 0;
-    }
     if (firstAsset.musicKey) {
       crossfadeMusicTo(firstAsset.musicKey, Math.max(0.05, project.musicVolume * 0.72), {
         kind: 'hold',
@@ -876,40 +951,28 @@ export async function exportStoryFilmWebm(params: {
       });
     }
 
-    const titleStart = performance.now();
+    const titleStartMs = exportOriginMs;
     const titleDurationMs = TITLE_CARD_DURATION_SEC * 1000;
-    await new Promise<void>((resolve) => {
-      const tick = () => {
-        if (signal.aborted) {
-          resolve();
-          return;
-        }
-        const elapsedMs = performance.now() - titleStart;
-        const titleProgress = Math.min(1, elapsedMs / titleDurationMs);
-        drawTitleCardFrame({
-          ctx,
-          storyTitle: project.title,
-          nativeTitle: project.nativeTitle,
-          language: project.language,
-          captionMode: project.captionMode,
-          titleProgress,
-          firstScene: firstAsset.scene,
-          firstMediaElement: firstAsset.visual,
-          isPlaying: true,
-        });
-        const globalPercent = Math.min(
-          98,
-          Math.round(((elapsedMs / 1000) / totalDurationSec) * 95) + 3
-        );
-        onProgress(globalPercent, 'Recording opening picture-book title plate...');
-
-        if (elapsedMs >= titleDurationMs) {
-          resolve();
-        } else {
-          requestAnimationFrame(tick);
-        }
-      };
-      requestAnimationFrame(tick);
+    const titleDeadlineMs = exportOriginMs + titleDurationMs;
+    await ticker.runUntil(titleDeadlineMs, (nowMs) => {
+      const elapsedMs = Math.max(0, nowMs - titleStartMs);
+      const titleProgress = Math.min(1, elapsedMs / titleDurationMs);
+      drawTitleCardFrame({
+        ctx,
+        storyTitle: project.title,
+        nativeTitle: project.nativeTitle,
+        language: project.language,
+        captionMode: project.captionMode,
+        titleProgress,
+        firstScene: firstAsset.scene,
+        firstMediaElement: firstAsset.visual,
+        isPlaying: true,
+      });
+      const globalPercent = Math.min(
+        98,
+        Math.round(((elapsedMs / 1000) / totalDurationSec) * 95) + 3
+      );
+      onProgress(globalPercent, 'Recording opening picture-book title plate...');
     });
     elapsedBeforeSegment += TITLE_CARD_DURATION_SEC;
 
@@ -1030,64 +1093,52 @@ export async function exportStoryFilmWebm(params: {
         }
       }
 
-      const startTime = performance.now();
+      const sceneStartMs = exportOriginMs + elapsedBeforeSegment * 1000;
       const durationMs = durationSec * 1000;
+      const sceneDeadlineMs = exportOriginMs + (elapsedBeforeSegment + durationSec) * 1000;
       const crossfadeMs = Math.min(CROSSFADE_DURATION_SEC * 1000, durationMs * 0.35);
 
-      await new Promise<void>((resolve) => {
-        const tick = () => {
-          if (signal.aborted) {
-            resolve();
-            return;
-          }
-          const elapsedMs = performance.now() - startTime;
-          const sceneProgress = Math.min(1, elapsedMs / durationMs);
-          const crossfadeProgress =
-            previousAsset && crossfadeMs > 0 ? Math.min(1, elapsedMs / crossfadeMs) : 1;
+      await ticker.runUntil(sceneDeadlineMs, (nowMs) => {
+        const elapsedMs = Math.max(0, nowMs - sceneStartMs);
+        const sceneProgress = Math.min(1, elapsedMs / durationMs);
+        const crossfadeProgress =
+          previousAsset && crossfadeMs > 0 ? Math.min(1, elapsedMs / crossfadeMs) : 1;
 
-          // Keep outgoing video live throughout the crossfade; pause it cleanly once dissolve finishes
-          if (
-            !pausedPreviousVideo &&
-            crossfadeProgress >= 1 &&
-            previousAsset?.visual instanceof HTMLVideoElement
-          ) {
-            previousAsset.visual.pause();
-            pausedPreviousVideo = true;
-          }
+        // Keep outgoing video live throughout the crossfade; pause it cleanly once dissolve finishes
+        if (
+          !pausedPreviousVideo &&
+          crossfadeProgress >= 1 &&
+          previousAsset?.visual instanceof HTMLVideoElement
+        ) {
+          previousAsset.visual.pause();
+          pausedPreviousVideo = true;
+        }
 
-          drawStoryFrame({
-            ctx,
-            scene,
-            sceneProgress,
-            mediaElement: visual,
-            captionMode: project.captionMode,
-            language: project.language,
-            storyTitle: project.title,
-            outgoingScene: previousAsset?.scene ?? null,
-            outgoingMediaElement: previousAsset?.visual ?? null,
-            outgoingSceneProgress: 1 + (elapsedMs / Math.max(1000, durationMs)) * 0.12,
-            crossfadeProgress,
-            isFirstScene: i === 0,
-            isFinalScene: i === sceneAssets.length - 1,
-            isPlaying: true,
-          });
+        drawStoryFrame({
+          ctx,
+          scene,
+          sceneProgress,
+          mediaElement: visual,
+          captionMode: project.captionMode,
+          language: project.language,
+          storyTitle: project.title,
+          outgoingScene: previousAsset?.scene ?? null,
+          outgoingMediaElement: previousAsset?.visual ?? null,
+          outgoingSceneProgress: 1 + (elapsedMs / Math.max(1000, durationMs)) * 0.12,
+          crossfadeProgress,
+          isFirstScene: i === 0,
+          isFinalScene: i === sceneAssets.length - 1,
+          isPlaying: true,
+        });
 
-          const globalPercent = Math.min(
-            98,
-            Math.round(((elapsedBeforeSegment + elapsedMs / 1000) / totalDurationSec) * 95) + 3
-          );
-          onProgress(
-            globalPercent,
-            `Recording scene ${i + 1} of ${sceneAssets.length}: ${scene.title}`
-          );
-
-          if (elapsedMs >= durationMs) {
-            resolve();
-          } else {
-            requestAnimationFrame(tick);
-          }
-        };
-        requestAnimationFrame(tick);
+        const globalPercent = Math.min(
+          98,
+          Math.round(((elapsedBeforeSegment + elapsedMs / 1000) / totalDurationSec) * 95) + 3
+        );
+        onProgress(
+          globalPercent,
+          `Recording scene ${i + 1} of ${sceneAssets.length}: ${scene.title}`
+        );
       });
 
       if (standaloneNarrationSource) {
@@ -1127,54 +1178,42 @@ export async function exportStoryFilmWebm(params: {
         }
       }
 
-      const endStart = performance.now();
+      const endStartMs = exportOriginMs + elapsedBeforeSegment * 1000;
       const endDurationMs = END_CARD_DURATION_SEC * 1000;
+      const endDeadlineMs = exportOriginMs + totalDurationSec * 1000;
       const endCrossfadeMs = END_CARD_CROSSFADE_SEC * 1000;
 
-      await new Promise<void>((resolve) => {
-        const tick = () => {
-          if (signal.aborted) {
-            resolve();
-            return;
-          }
-          const elapsedMs = performance.now() - endStart;
-          const endCardProgress = Math.min(1, elapsedMs / endDurationMs);
-          const crossfadeProgress = Math.min(1, elapsedMs / endCrossfadeMs);
+      await ticker.runUntil(endDeadlineMs, (nowMs) => {
+        const elapsedMs = Math.max(0, nowMs - endStartMs);
+        const endCardProgress = Math.min(1, elapsedMs / endDurationMs);
+        const crossfadeProgress = Math.min(1, elapsedMs / endCrossfadeMs);
 
-          if (
-            !pausedLastVideo &&
-            crossfadeProgress >= 1 &&
-            lastAsset.visual instanceof HTMLVideoElement
-          ) {
-            lastAsset.visual.pause();
-            pausedLastVideo = true;
-          }
+        if (
+          !pausedLastVideo &&
+          crossfadeProgress >= 1 &&
+          lastAsset.visual instanceof HTMLVideoElement
+        ) {
+          lastAsset.visual.pause();
+          pausedLastVideo = true;
+        }
 
-          drawEndCardFrame({
-            ctx,
-            storyTitle: project.title,
-            nativeTitle: project.nativeTitle,
-            language: project.language,
-            captionMode: project.captionMode,
-            endCardProgress,
-            outgoingScene: lastAsset.scene,
-            outgoingMediaElement: lastAsset.visual,
-            crossfadeProgress,
-          });
+        drawEndCardFrame({
+          ctx,
+          storyTitle: project.title,
+          nativeTitle: project.nativeTitle,
+          language: project.language,
+          captionMode: project.captionMode,
+          endCardProgress,
+          outgoingScene: lastAsset.scene,
+          outgoingMediaElement: lastAsset.visual,
+          crossfadeProgress,
+        });
 
-          const globalPercent = Math.min(
-            98,
-            Math.round(((elapsedBeforeSegment + elapsedMs / 1000) / totalDurationSec) * 95) + 3
-          );
-          onProgress(globalPercent, 'Recording closing picture-book plate...');
-
-          if (elapsedMs >= endDurationMs) {
-            resolve();
-          } else {
-            requestAnimationFrame(tick);
-          }
-        };
-        requestAnimationFrame(tick);
+        const globalPercent = Math.min(
+          98,
+          Math.round(((elapsedBeforeSegment + elapsedMs / 1000) / totalDurationSec) * 95) + 3
+        );
+        onProgress(globalPercent, 'Recording closing picture-book plate...');
       });
 
       if (!pausedLastVideo && lastAsset.visual instanceof HTMLVideoElement) {
@@ -1182,12 +1221,13 @@ export async function exportStoryFilmWebm(params: {
       }
     }
 
-    onProgress(99, 'Finalizing WebM storybook film...');
+    onProgress(99, 'Finalizing recorded storybook stream...');
     recorder.stop();
     const blob = await recorderStopped;
-    onProgress(100, 'Export complete');
+    onProgress(100, 'Recording complete');
     return blob;
   } finally {
+    ticker.stop();
     for (const asset of sceneAssets) {
       if (asset.visual instanceof HTMLVideoElement) {
         asset.visual.pause();
@@ -1207,6 +1247,59 @@ export async function exportStoryFilmWebm(params: {
         // Ignore
       }
     }
+    combinedStream.getTracks().forEach((t) => {
+      try {
+        t.stop();
+      } catch {
+        // Ignore
+      }
+    });
     await audioCtx.close().catch(() => {});
   }
 }
+
+export async function exportStoryFilmMp4(params: {
+  project: StoryProject;
+  onProgress: (percent: number, label: string) => void;
+  signal: AbortSignal;
+}): Promise<Blob> {
+  const { project, onProgress, signal } = params;
+
+  const webmBlob = await exportStoryFilmWebm({
+    project,
+    onProgress: (pct, label) => {
+      const scaled = Math.min(88, Math.round(pct * 0.88));
+      onProgress(scaled, label);
+    },
+    signal,
+  });
+
+  if (signal.aborted) {
+    throw new Error('Export cancelled.');
+  }
+
+  onProgress(92, 'Encoding universal .mp4 (H.264 + AAC for iMessage & iPhone)...');
+
+  const response = await fetch('/api/export/mp4', {
+    method: 'POST',
+    headers: {
+      'Content-Type': webmBlob.type?.startsWith('video/mp4') ? 'video/mp4' : 'video/webm',
+    },
+    body: webmBlob,
+    signal,
+  });
+
+  if (!response.ok) {
+    const errPayload = await response.json().catch(() => ({}));
+    throw new Error(
+      typeof errPayload?.error === 'string' && errPayload.error
+        ? errPayload.error
+        : `MP4 conversion failed (status ${response.status}).`
+    );
+  }
+
+  const mp4Blob = await response.blob();
+  onProgress(100, 'MP4 export complete');
+  return mp4Blob;
+}
+

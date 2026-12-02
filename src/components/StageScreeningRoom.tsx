@@ -1,6 +1,7 @@
 import {
   Check,
   Download,
+  Film,
   Loader2,
   Music,
   Pause,
@@ -14,8 +15,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CaptionMode, SceneMusicMood, StoryProject } from '../types/studio';
-import { requestAcousticMusic, requestSaveArchiveRender } from '../utils/apiClient';
-import { getDefaultArchiveRef, getProjectAudioLocale } from '../utils/audioLocales';
+import { requestAcousticMusic } from '../utils/apiClient';
+import { getProjectAudioLocale } from '../utils/audioLocales';
 import { AudioLocaleSwitcher } from './AudioLocaleSwitcher';
 import {
   CANVAS_HEIGHT,
@@ -25,6 +26,7 @@ import {
   END_CARD_DURATION_SEC,
   NARRATION_PREROLL_SEC,
   TITLE_CARD_DURATION_SEC,
+  computeLocaleRenderFingerprint,
   drawEndCardFrame,
   drawStoryFrame,
   drawTitleCardFrame,
@@ -36,6 +38,12 @@ import {
   loadImageElement,
   loadVideoElement,
 } from '../utils/cinemaEngine';
+import {
+  loadProjectRendersFromDb,
+  makeRenderStorageKey,
+  saveProjectRenderToDb,
+  type StoredProjectRender,
+} from '../utils/projectStorage';
 import {
   MUSIC_MOOD_META,
   computeMusicTransitionProfile,
@@ -104,8 +112,25 @@ export function StageScreeningRoom({
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportArchiveNote, setExportArchiveNote] = useState<string | null>(null);
   const [exportFormat, setExportFormat] = useState<'mp4' | 'webm'>('mp4');
+  const [stagedRender, setStagedRender] = useState<StoredProjectRender | null>(null);
   const [isBatchMusic, setIsBatchMusic] = useState(false);
   const [mediaVersion, setMediaVersion] = useState(0);
+
+  const activeLocale = getProjectAudioLocale(project);
+
+  // Check IndexedDB for an already-staged render matching the current project, locale, and format
+  useEffect(() => {
+    let cancelled = false;
+    const expectedKey = makeRenderStorageKey(project.id, activeLocale, exportFormat);
+    void loadProjectRendersFromDb(project.id).then((list) => {
+      if (cancelled) return;
+      const match = list.find((r) => r.key === expectedKey) || null;
+      setStagedRender(match);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, activeLocale, exportFormat, project.exportedRenders]);
 
   // Build full picture-book timeline: Opening Title Card -> Scenes -> Closing End Plate
   const timeline = useMemo(() => {
@@ -857,12 +882,30 @@ export function StageScreeningRoom({
     handleScrub(seg.start);
   };
 
+  const triggerLocalDownload = (blob: Blob, locale: 'zh' | 'en', format: 'mp4' | 'webm') => {
+    const safeSlug =
+      project.slug.replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '') || 'storybook';
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${safeSlug}-${locale}-paperwing-collage.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  };
+
+  const handleDownloadStagedRender = () => {
+    if (!stagedRender) return;
+    triggerLocalDownload(stagedRender.blob, stagedRender.locale, stagedRender.format);
+  };
+
   const handleExportFilm = async (format: 'mp4' | 'webm' = exportFormat) => {
     setIsPlaying(false);
     setExportError(null);
     setIsExporting(true);
     setExportPercent(0);
-    setExportLabel(`Preparing .${format} export...`);
+    setExportLabel(`Preparing .${format} render...`);
 
     const controller = new AbortController();
     exportAbortRef.current = controller;
@@ -878,38 +921,48 @@ export function StageScreeningRoom({
         signal: controller.signal,
       });
 
-      const safeSlug =
-        project.slug.replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '') || 'storybook';
-      const activeLocale = getProjectAudioLocale(project);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${safeSlug}-${activeLocale}-paperwing-collage.${format}`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      const locale = getProjectAudioLocale(project);
+      const fileName = `master_${locale}.${format}`;
+      setExportLabel(`Staging ${fileName} for Google Drive sync (06_renders/)...`);
 
-      // Also persist exported master render into the project's studio archive folder (06_renders/)
-      const archiveRef = getDefaultArchiveRef(project);
-      setExportLabel(`Archiving master_${activeLocale}.${format} to ${archiveRef.series}/${archiveRef.project}/06_renders/...`);
-      try {
-        const savedRender = await requestSaveArchiveRender({
-          series: archiveRef.series,
-          projectSlug: archiveRef.project,
-          locale: activeLocale,
-          format,
-          blob,
-        });
-        setExportArchiveNote(
-          `Saved render to public/assets/aistudio/${archiveRef.series}/${archiveRef.project}/06_renders/${savedRender.file}`
-        );
-      } catch {
-        // Browser download already succeeded; ignore non-fatal archive copy error
-      }
+      const fingerprint = await computeLocaleRenderFingerprint(project, locale);
+      const exportedAt = Date.now();
+      const record: StoredProjectRender = {
+        key: makeRenderStorageKey(project.id, locale, format),
+        projectId: project.id,
+        locale,
+        format,
+        fileName,
+        mimeType: format === 'mp4' ? 'video/mp4' : 'video/webm',
+        blob,
+        fingerprint,
+        sizeBytes: blob.size,
+        exportedAt,
+      };
+      await saveProjectRenderToDb(record);
+      setStagedRender(record);
+
+      onUpdateProject((prev) => ({
+        ...prev,
+        exportedRenders: {
+          ...(prev.exportedRenders || {}),
+          [fileName]: {
+            fileName,
+            locale,
+            format,
+            fingerprint,
+            sizeBytes: blob.size,
+            exportedAt,
+          },
+        },
+        updatedAt: exportedAt,
+      }));
+      setExportArchiveNote(
+        `Staged 06_renders/${fileName} (${(blob.size / (1024 * 1024)).toFixed(1)} MB) — click Sync in the left rail to upload to Google Drive.`
+      );
     } catch (err) {
       if (!controller.signal.aborted) {
-        setExportError(err instanceof Error ? err.message : 'Failed to export film.');
+        setExportError(err instanceof Error ? err.message : 'Failed to render film.');
       }
     } finally {
       setIsExporting(false);
@@ -1016,7 +1069,7 @@ export function StageScreeningRoom({
             Screening Room &amp; Audio Mix
           </h1>
           <p className="text-sm text-[#57534E]">
-            Preview your assembled tissue-paper story film with opening &amp; closing bookplates, compose mood-matched acoustic act cues that crossfade per scene, and export as `.mp4` or `.webm`.
+            Preview your assembled tissue-paper story film with opening &amp; closing bookplates, compose mood-matched acoustic act cues that crossfade per scene, and stage `.mp4` or `.webm` masters for Google Drive Sync.
           </p>
         </div>
 
@@ -1050,17 +1103,30 @@ export function StageScreeningRoom({
               className="inline-flex items-center gap-2 rounded-lg border border-[#D63A2A] bg-white px-4 py-2 text-sm font-medium text-[#D63A2A] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Square className="h-4 w-4" />
-              Cancel Export ({exportPercent}%)
+              Cancel Staging ({exportPercent}%)
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={() => handleExportFilm(exportFormat)}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#D63A2A] px-5 py-2 text-sm font-medium text-white hover:bg-[#B92E20] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="h-4 w-4" />
-              Export Story Film (.{exportFormat})
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => handleExportFilm(exportFormat)}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#D63A2A] px-5 py-2 text-sm font-medium text-white hover:bg-[#B92E20] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Film className="h-4 w-4" />
+                Stage Film for Drive (.{exportFormat})
+              </button>
+              {stagedRender && (
+                <button
+                  type="button"
+                  onClick={handleDownloadStagedRender}
+                  title={`Download a local copy of ${stagedRender.fileName}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E1DA] bg-white px-3.5 py-2 text-sm font-medium text-[#18181B] hover:bg-[#F2F0EB] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="h-4 w-4" />
+                  Download
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -1074,13 +1140,24 @@ export function StageScreeningRoom({
             <Check className="h-3.5 w-3.5 shrink-0" />
             {exportArchiveNote}
           </span>
-          <button
-            type="button"
-            onClick={() => setExportArchiveNote(null)}
-            className="text-[11px] underline hover:opacity-80 cursor-pointer"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            {stagedRender && (
+              <button
+                type="button"
+                onClick={handleDownloadStagedRender}
+                className="text-[11px] font-medium underline hover:opacity-80 cursor-pointer"
+              >
+                Download local copy
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setExportArchiveNote(null)}
+              className="text-[11px] underline hover:opacity-80 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 

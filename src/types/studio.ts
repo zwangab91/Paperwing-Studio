@@ -133,6 +133,15 @@ export interface LocaleAudioBundle {
   updatedAt: number;
 }
 
+export interface ExportedRenderMeta {
+  fileName: string;
+  locale: StoryLanguage;
+  format: 'mp4' | 'webm';
+  fingerprint: string;
+  sizeBytes: number;
+  exportedAt: number;
+}
+
 export interface StoryProject {
   id: string;
   slug: string;
@@ -143,6 +152,7 @@ export interface StoryProject {
   activeAudioLocale?: StoryLanguage;
   audioLocales?: Partial<Record<StoryLanguage, LocaleAudioBundle>>;
   archiveRef?: ArchiveRef;
+  exportedRenders?: Record<string, ExportedRenderMeta>;
   castLocked?: boolean;
   castSourceArchive?: string;
   isPilot: boolean;

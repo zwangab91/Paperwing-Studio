@@ -9,13 +9,22 @@ import type {
   StoryScene,
   StyleProfile,
 } from '../types/studio';
-import { requestArchiveExtraFiles } from './apiClient';
 import {
+  countLocaleRecordedBeats,
   getProjectAudioLocale,
   sanitizeArchiveSegment,
   snapshotCurrentAudioLocale,
 } from './audioLocales';
+import {
+  CROSSFADE_DURATION_SEC,
+  END_CARD_DURATION_SEC,
+  NARRATION_PREROLL_SEC,
+  TITLE_CARD_DURATION_SEC,
+  computeLocaleRenderFingerprint,
+  getEffectiveSceneDuration,
+} from './cinemaEngine';
 import { clearCachedAccessToken } from './googleAuth';
+import { loadProjectRendersFromDb } from './projectStorage';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -97,6 +106,7 @@ export interface PlannedDriveFile {
   sha256: string;
   sizeBytes: number;
   versionHistory: boolean;
+  renderFingerprint?: string;
 }
 
 export interface DriveSyncPlan {
@@ -110,6 +120,7 @@ export interface DriveSyncPlan {
   toUpdate: Array<{ file: PlannedDriveFile; existing: DriveFileMeta }>;
   unchangedCount: number;
   totalUploadBytes: number;
+  renderNotices: string[];
 }
 
 export interface DriveSyncResult {
@@ -572,11 +583,15 @@ async function uploadDriveFile(params: {
   blob: Blob;
   sha256: string;
   relPath: string;
+  renderFingerprint?: string;
 }): Promise<DriveFileMeta> {
-  const appProperties = {
+  const appProperties: Record<string, string> = {
     sha256: params.sha256,
     studioRelPath: params.relPath,
   };
+  if (params.renderFingerprint) {
+    appProperties.renderFingerprint = params.renderFingerprint;
+  }
   if (params.blob.size >= MULTIPART_THRESHOLD_BYTES) {
     return uploadFileResumable({ ...params, appProperties });
   }
@@ -607,30 +622,292 @@ function formatSrtTime(sec: number): string {
   ).padStart(2, '0')},${String(millis).padStart(3, '0')}`;
 }
 
-function resolveSceneDurationSec(scene: StoryScene): number {
-  if (scene.narrationDurationSec && scene.narrationDurationSec > 0) {
-    return Math.max(scene.durationSec || 4, scene.narrationDurationSec + 0.65);
+function projectSceneForLocale(
+  proj: StoryProject,
+  scene: StoryScene,
+  targetLocale: StoryLanguage,
+  activeLocale: StoryLanguage
+): StoryScene {
+  const ls = proj.audioLocales?.[targetLocale]?.scenes?.[scene.id];
+  if (!ls) {
+    if (targetLocale === activeLocale) return scene;
+    return {
+      ...scene,
+      narrationText: scene.translationText || scene.narrationText,
+      translationText: scene.narrationText,
+      narrationAudio: undefined,
+      narrationDurationSec: undefined,
+      oneTakeTrackId: undefined,
+      oneTakeStartSec: undefined,
+      oneTakeEndSec: undefined,
+    };
   }
-  return Math.max(3, scene.durationSec || 6);
+  return {
+    ...scene,
+    narrationText: ls.narrationText ?? (targetLocale === activeLocale ? scene.narrationText : scene.translationText),
+    translationText: ls.translationText ?? (targetLocale === activeLocale ? scene.translationText : scene.narrationText),
+    narrationAudio: ls.narrationAudio,
+    narrationDurationSec: ls.narrationDurationSec,
+    oneTakeTrackId: ls.oneTakeTrackId,
+    oneTakeStartSec: ls.oneTakeStartSec,
+    oneTakeEndSec: ls.oneTakeEndSec,
+  };
 }
 
-function buildSrt(scenes: StoryScene[], mode: 'zh' | 'en' | 'bilingual', projectLang: StoryLanguage): string {
-  let cursor = 2.6; // Title card offset
+function resolveLocaleEffectiveDuration(
+  proj: StoryProject,
+  locale: StoryLanguage,
+  activeLocale: StoryLanguage,
+  idx: number
+): number {
+  const scene = proj.scenes[idx];
+  const nextScene = proj.scenes[idx + 1] ?? null;
+  const locScene = projectSceneForLocale(proj, scene, locale, activeLocale);
+  const locNext = nextScene ? projectSceneForLocale(proj, nextScene, locale, activeLocale) : null;
+  const masterTracks =
+    locale === activeLocale
+      ? proj.masterNarrationTracks || proj.audioLocales?.[locale]?.masterNarrationTracks
+      : proj.audioLocales?.[locale]?.masterNarrationTracks;
+  return getEffectiveSceneDuration(locScene, idx === proj.scenes.length - 1, locNext, masterTracks);
+}
+
+function buildSrt(
+  proj: StoryProject,
+  mode: 'zh' | 'en' | 'bilingual',
+  activeLocale: StoryLanguage
+): string {
+  const timingLocale: StoryLanguage = mode === 'bilingual' ? activeLocale : mode;
+  let cursor = TITLE_CARD_DURATION_SEC;
   const blocks: string[] = [];
-  scenes.forEach((scene, idx) => {
-    const dur = resolveSceneDurationSec(scene);
+  proj.scenes.forEach((scene, idx) => {
+    const dur = resolveLocaleEffectiveDuration(proj, timingLocale, activeLocale, idx);
     const start = cursor;
-    const end = cursor + dur - 0.15;
+    const end = cursor + Math.max(0.5, dur - 0.15);
     cursor += dur;
-    const zhText = projectLang === 'zh' ? scene.narrationText : scene.translationText;
-    const enText = projectLang === 'en' ? scene.narrationText : scene.translationText;
+
+    const zhScene = projectSceneForLocale(proj, scene, 'zh', activeLocale);
+    const enScene = projectSceneForLocale(proj, scene, 'en', activeLocale);
+    const zhText = zhScene.narrationText || (activeLocale === 'zh' ? scene.narrationText : scene.translationText);
+    const enText = enScene.narrationText || (activeLocale === 'en' ? scene.narrationText : scene.translationText);
+
     let body = '';
     if (mode === 'zh') body = zhText || enText;
     else if (mode === 'en') body = enText || zhText;
-    else body = [zhText, enText].filter(Boolean).join('\n');
+    else {
+      const primary = activeLocale === 'zh' ? zhText : enText;
+      const secondary = activeLocale === 'zh' ? enText : zhText;
+      body = [primary, secondary]
+        .filter((line, i, arr) => Boolean(line) && arr.indexOf(line) === i)
+        .join('\n');
+    }
     blocks.push(`${idx + 1}\n${formatSrtTime(start)} --> ${formatSrtTime(end)}\n${body.trim()}\n`);
   });
   return blocks.join('\n');
+}
+
+function buildRebuildFilmMjs(): string {
+  return `#!/usr/bin/env node
+/**
+ * Paperwing Studio — Standalone Offline FFmpeg Film Rebuilder
+ *
+ * Reconstructs an H.264/AAC MP4 directly from this downloaded Drive folder
+ * without needing a browser. Swap any keyframe, clip, voiceover WAV, music cue,
+ * or SRT subtitle on disk and run:
+ *
+ *   ./scripts/rebuild_film.sh --locale zh
+ *   ./scripts/rebuild_film.sh --locale en --subtitles mux
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+function parseArgs(argv) {
+  const opts = { locale: null, subtitles: 'mux', output: null, musicVolume: null };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--locale' && argv[i + 1]) opts.locale = argv[++i];
+    else if (arg === '--subtitles' && argv[i + 1]) opts.subtitles = argv[++i];
+    else if (arg === '--output' && argv[i + 1]) opts.output = argv[++i];
+    else if (arg === '--music-volume' && argv[i + 1]) opts.musicVolume = Number(argv[++i]);
+  }
+  return opts;
+}
+
+function runFfmpeg(args, label) {
+  const res = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', ...args], {
+    stdio: 'inherit',
+    shell: false,
+  });
+  if (res.status !== 0) {
+    throw new Error(\`FFmpeg failed during \${label} (exit \${res.status})\`);
+  }
+}
+
+function resolveFile(rel) {
+  if (!rel) return null;
+  const p = path.resolve(ROOT, rel);
+  return fs.existsSync(p) ? p : null;
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const timelinePath = path.join(ROOT, '06_renders', 'timeline.json');
+  if (!fs.existsSync(timelinePath)) {
+    throw new Error('Missing 06_renders/timeline.json.');
+  }
+  const timeline = JSON.parse(fs.readFileSync(timelinePath, 'utf8'));
+  const locale = opts.locale || timeline.activeLocale || timeline.activeAudioLocale || 'zh';
+  const musicVol = Number.isFinite(opts.musicVolume)
+    ? Math.max(0, Math.min(1, opts.musicVolume))
+    : Number(timeline.musicVolume ?? 0.25);
+
+  const localeTimeline = timeline.locales?.[locale] || timeline.locales?.[timeline.activeLocale] || null;
+  const scenes = localeTimeline?.scenes || timeline.scenes || [];
+  if (scenes.length === 0) {
+    throw new Error('Timeline has no scenes to render.');
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paperwing-rebuild-'));
+  try {
+    const renderedSegments = [];
+    for (let i = 0; i < scenes.length; i++) {
+      const seg = scenes[i];
+      const dur = Math.max(2, Number(seg.effectiveDurationSec || seg.durationSec) || 6);
+      const outSeg = path.join(tmpDir, \`seg_\${String(i + 1).padStart(2, '0')}.mp4\`);
+      const useVideo = seg.motionMode !== 'cutout-2d';
+      const clipPath = useVideo ? resolveFile(seg.videoClipPath) : null;
+      const keyframePath = resolveFile(seg.keyframePath);
+      const voPath = resolveFile(seg.voiceoverPath || seg.voiceoverPaths?.[locale]);
+
+      const args = [];
+      if (clipPath) {
+        args.push('-i', clipPath);
+      } else if (keyframePath) {
+        args.push('-loop', '1', '-i', keyframePath);
+      } else {
+        args.push('-f', 'lavfi', '-i', \`color=c=0xFAF8F3:s=1280x720:r=30:d=\${dur}\`);
+      }
+
+      if (voPath) {
+        args.push('-i', voPath);
+      } else {
+        args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+      }
+
+      const vf = clipPath
+        ? \`scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=30,tpad=stop_mode=clone:stop_duration=\${dur},format=yuv420p\`
+        : 'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=30,format=yuv420p';
+      args.push(
+        '-t', String(dur),
+        '-map', '0:v:0',
+        '-map', '1:a:0',
+        '-vf', vf,
+        '-af', \`apad=whole_dur=\${dur},aresample=48000\`,
+        '-c:v', 'libx264',
+        '-preset', 'veryfast',
+        '-crf', '18',
+        '-c:a', 'aac',
+        '-b:a', '192k',
+        '-ar', '48000',
+        '-ac', '2',
+        outSeg
+      );
+
+      runFfmpeg(args, \`scene \${i + 1}\`);
+      renderedSegments.push(outSeg);
+    }
+
+    const concatListPath = path.join(tmpDir, 'concat.txt');
+    fs.writeFileSync(
+      concatListPath,
+      renderedSegments.map((p) => \`file '\${p.replace(/'/g, "'\\\\''")}'\`).join('\\n') + '\\n',
+      'utf8'
+    );
+
+    const stitchedPath = path.join(tmpDir, 'stitched.mp4');
+    runFfmpeg(['-f', 'concat', '-safe', '0', '-i', concatListPath, '-c', 'copy', stitchedPath], 'scene concat');
+
+    const musicCandidate =
+      resolveFile(timeline.music?.cues?.['heroic-warm']) ||
+      resolveFile(timeline.music?.master) ||
+      resolveFile(timeline.music?.cues?.['joyful-finale']) ||
+      resolveFile(timeline.music?.cues?.['somber-tense']);
+
+    const mixedPath = path.join(tmpDir, 'mixed.mp4');
+    if (musicCandidate && musicVol > 0.01) {
+      const duckedVol = (musicVol * 0.45).toFixed(3);
+      runFfmpeg(
+        [
+          '-i', stitchedPath,
+          '-stream_loop', '-1', '-i', musicCandidate,
+          '-filter_complex',
+          \`[1:a]volume=\${duckedVol},aresample=48000[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]\`,
+          '-map', '0:v:0',
+          '-map', '[aout]',
+          '-c:v', 'copy',
+          '-c:a', 'aac',
+          '-b:a', '192k',
+          '-ar', '48000',
+          '-ac', '2',
+          '-shortest',
+          mixedPath,
+        ],
+        'music mix'
+      );
+    } else {
+      fs.copyFileSync(stitchedPath, mixedPath);
+    }
+
+    const outPath = opts.output
+      ? path.resolve(process.cwd(), opts.output)
+      : path.join(ROOT, '06_renders', \`rebuilt_\${locale}.mp4\`);
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+
+    const srtPath =
+      resolveFile(\`05_subtitles/captions_\${locale}.srt\`) ||
+      resolveFile('05_subtitles/captions_bilingual.srt');
+
+    if (opts.subtitles === 'mux' && srtPath) {
+      runFfmpeg(
+        [
+          '-i', mixedPath,
+          '-i', srtPath,
+          '-c:v', 'copy',
+          '-c:a', 'copy',
+          '-c:s', 'mov_text',
+          '-metadata:s:s:0', \`language=\${locale === 'zh' ? 'zho' : 'eng'}\`,
+          '-movflags', '+faststart',
+          outPath,
+        ],
+        'subtitle mux'
+      );
+    } else {
+      runFfmpeg(['-i', mixedPath, '-c', 'copy', '-movflags', '+faststart', outPath], 'final faststart');
+    }
+
+    console.log(\`Rebuilt film saved to: \${outPath}\`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+main();
+`;
+}
+
+function buildRebuildFilmSh(): string {
+  return [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
+    'exec node "${SCRIPT_DIR}/rebuild_film.mjs" "$@"',
+    '',
+  ].join('\n');
 }
 
 function buildArtDirectionMd(project: StoryProject): string {
@@ -737,7 +1014,8 @@ async function makePlannedFile(
   relPath: string,
   content: Blob | string,
   mimeType: string,
-  versionHistory = false
+  versionHistory = false,
+  renderFingerprint?: string
 ): Promise<PlannedDriveFile> {
   const blob =
     typeof content === 'string'
@@ -751,7 +1029,15 @@ async function makePlannedFile(
     sha256,
     sizeBytes: blob.size,
     versionHistory,
+    renderFingerprint,
   };
+}
+
+interface BuiltDrivePackage {
+  files: PlannedDriveFile[];
+  renderNotices: string[];
+  liveRenderFingerprints: Record<StoryLanguage, string>;
+  includedRenderPaths: Set<string>;
 }
 
 async function buildProjectDriveFiles(params: {
@@ -759,7 +1045,7 @@ async function buildProjectDriveFiles(params: {
   series: string;
   projectSlug: string;
   onProgress?: (text: string) => void;
-}): Promise<PlannedDriveFile[]> {
+}): Promise<BuiltDrivePackage> {
   const { series, projectSlug } = params;
   const proj = snapshotCurrentAudioLocale(params.project);
   const activeLocale = getProjectAudioLocale(proj);
@@ -769,9 +1055,13 @@ async function buildProjectDriveFiles(params: {
     relPath: string,
     content: Blob | string,
     mimeType: string,
-    versionHistory = false
+    versionHistory = false,
+    renderFingerprint?: string
   ) => {
-    plannedMap.set(relPath, await makePlannedFile(relPath, content, mimeType, versionHistory));
+    plannedMap.set(
+      relPath,
+      await makePlannedFile(relPath, content, mimeType, versionHistory, renderFingerprint)
+    );
   };
 
   const addMedia = async (
@@ -1107,28 +1397,73 @@ async function buildProjectDriveFiles(params: {
     'application/json'
   );
 
-  // 05_subtitles
-  await addFile('05_subtitles/captions_zh.srt', buildSrt(proj.scenes, 'zh', activeLocale), 'text/plain');
-  await addFile('05_subtitles/captions_en.srt', buildSrt(proj.scenes, 'en', activeLocale), 'text/plain');
+  // 05_subtitles (exact cinemaEngine per-locale timings)
+  await addFile('05_subtitles/captions_zh.srt', buildSrt(proj, 'zh', activeLocale), 'text/plain');
+  await addFile('05_subtitles/captions_en.srt', buildSrt(proj, 'en', activeLocale), 'text/plain');
   await addFile(
     '05_subtitles/captions_bilingual.srt',
-    buildSrt(proj.scenes, 'bilingual', activeLocale),
+    buildSrt(proj, 'bilingual', activeLocale),
     'text/plain'
   );
+
+  // Build exact per-locale timeline tracks (compatible with offline scripts/rebuild_film.mjs)
+  const timelineByLocale: Record<
+    string,
+    {
+      locale: StoryLanguage;
+      totalDurationSec: number;
+      scenes: Array<Record<string, unknown>>;
+    }
+  > = {};
+  for (const loc of availableLocales) {
+    const locScenes = proj.scenes.map((sc, idx) => {
+      const mScene = manifestScenes[idx] as Record<string, unknown>;
+      const voMap = (mScene.voiceoverPaths || {}) as Record<string, string>;
+      const effectiveDur = resolveLocaleEffectiveDuration(proj, loc, activeLocale, idx);
+      const locView = projectSceneForLocale(proj, sc, loc, activeLocale);
+      return {
+        ...mScene,
+        voiceoverPath: voMap[loc],
+        narrationDurationSec: locView.narrationDurationSec,
+        durationSec: effectiveDur,
+        effectiveDurationSec: effectiveDur,
+      };
+    });
+    const scenesTotal = locScenes.reduce(
+      (sum, item) => sum + Number(item.effectiveDurationSec || 0),
+      0
+    );
+    timelineByLocale[loc] = {
+      locale: loc,
+      totalDurationSec:
+        Math.round((TITLE_CARD_DURATION_SEC + scenesTotal + END_CARD_DURATION_SEC) * 100) / 100,
+      scenes: locScenes,
+    };
+  }
 
   // 06_renders/timeline.json
   await addFile(
     '06_renders/timeline.json',
     JSON.stringify(
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         title: proj.title,
         nativeTitle: proj.nativeTitle,
+        activeLocale,
         activeAudioLocale: activeLocale,
         resolution: { width: 1280, height: 720, fps: 30 },
+        titleCardDurationSec: TITLE_CARD_DURATION_SEC,
+        endCardDurationSec: END_CARD_DURATION_SEC,
+        crossfadeDurationSec: CROSSFADE_DURATION_SEC,
+        narrationPrerollSec: NARRATION_PREROLL_SEC,
         musicVolume: proj.musicVolume,
         captionMode: proj.captionMode,
-        scenes: manifestScenes,
+        music: {
+          master: musicMasterPath,
+          cues: musicCuePaths,
+        },
+        locales: timelineByLocale,
+        scenes: timelineByLocale[activeLocale]?.scenes || manifestScenes,
       },
       null,
       2
@@ -1136,28 +1471,61 @@ async function buildProjectDriveFiles(params: {
     'application/json'
   );
 
-  // Pull any local 06_renders/master_*.mp4|webm and scripts/rebuild_film.* if available on preview server
-  const rendersMeta: Array<{ file: string; path: string; format: 'mp4' | 'webm' }> = [];
-  try {
-    const extras = await requestArchiveExtraFiles(series, projectSlug);
-    for (const extra of extras.files || []) {
-      const res = await fetch(extra.url);
-      if (!res.ok) continue;
-      const blob = await res.blob();
-      if (blob.size === 0) continue;
-      const isRender = extra.relPath.startsWith('06_renders/');
-      await addFile(extra.relPath, blob, extra.mimeType, isRender);
-      if (isRender) {
-        const fileName = extra.relPath.split('/').pop() || extra.relPath;
-        rendersMeta.push({
-          file: fileName,
-          path: extra.relPath,
-          format: fileName.endsWith('.webm') ? 'webm' : 'mp4',
-        });
-      }
+  // scripts/rebuild_film.mjs & rebuild_film.sh (always generated fresh from browser state)
+  await addFile('scripts/rebuild_film.mjs', buildRebuildFilmMjs(), 'text/javascript');
+  await addFile('scripts/rebuild_film.sh', buildRebuildFilmSh(), 'text/x-shellscript');
+
+  // Attach ONLY fingerprint-verified exported renders from browser IndexedDB (never unverified server disk files!)
+  const liveRenderFingerprints: Record<StoryLanguage, string> = {
+    zh: await computeLocaleRenderFingerprint(proj, 'zh'),
+    en: await computeLocaleRenderFingerprint(proj, 'en'),
+  };
+
+  const rendersMeta: Array<{
+    file: string;
+    path: string;
+    locale: StoryLanguage;
+    format: 'mp4' | 'webm';
+    fingerprint: string;
+    exportedAt: number;
+  }> = [];
+  const renderNotices: string[] = [];
+  const includedRenderPaths = new Set<string>();
+  const freshLocalesExported = new Set<StoryLanguage>();
+  const staleLocalesSkipped = new Set<StoryLanguage>();
+
+  const storedRenders = await loadProjectRendersFromDb(proj.id);
+  for (const render of storedRenders) {
+    if (!render.blob || render.blob.size === 0) continue;
+    const expectedFp = liveRenderFingerprints[render.locale];
+    const relPath = `06_renders/${render.fileName}`;
+    if (render.fingerprint === expectedFp) {
+      await addFile(relPath, render.blob, render.mimeType, true, render.fingerprint);
+      includedRenderPaths.add(relPath);
+      freshLocalesExported.add(render.locale);
+      rendersMeta.push({
+        file: render.fileName,
+        path: relPath,
+        locale: render.locale,
+        format: render.format,
+        fingerprint: render.fingerprint,
+        exportedAt: render.exportedAt,
+      });
+    } else {
+      staleLocalesSkipped.add(render.locale);
+      renderNotices.push(
+        `Skipped outdated ${relPath} (staged before recent edits) — switch to ${render.locale.toUpperCase()} in Stage 05 and click Stage Film for Drive to update it.`
+      );
     }
-  } catch {
-    // Local preview server extras are optional
+  }
+
+  for (const loc of ['zh', 'en'] as StoryLanguage[]) {
+    const recordedCount = countLocaleRecordedBeats(proj, loc);
+    if (recordedCount > 0 && !freshLocalesExported.has(loc) && !staleLocalesSkipped.has(loc)) {
+      renderNotices.push(
+        `06_renders/master_${loc}.mp4 has not been staged yet — switch to ${loc.toUpperCase()} in Stage 05 and click Stage Film for Drive to include it.`
+      );
+    }
   }
 
   // Root project_manifest.json & README.md
@@ -1258,7 +1626,12 @@ async function buildProjectDriveFiles(params: {
     'text/markdown'
   );
 
-  return Array.from(plannedMap.values());
+  return {
+    files: Array.from(plannedMap.values()),
+    renderNotices,
+    liveRenderFingerprints,
+    includedRenderPaths,
+  };
 }
 
 // --- Public Google Drive Archive Operations ---
@@ -1279,12 +1652,14 @@ export async function planDriveArchiveSync(params: {
   const archiveKey = `${series}/${projectSlug}`;
   const folderDisplayPath = `My Drive / ${ROOT_STUDIO_FOLDER_NAME} / ${series} / ${projectSlug}`;
 
-  const plannedFiles = await buildProjectDriveFiles({
+  const built = await buildProjectDriveFiles({
     project: params.project,
     series,
     projectSlug,
     onProgress: params.onProgress,
   });
+  const plannedFiles = built.files;
+  const renderNotices = [...built.renderNotices];
 
   params.onProgress?.('Inspecting existing Google Drive folder...');
 
@@ -1311,6 +1686,21 @@ export async function planDriveArchiveSync(params: {
             // Ignore corrupt manifest
           }
         }
+      }
+    }
+  }
+
+  // Flag any pre-existing 06_renders/master_*.mp4|webm in Drive that does not match the current project fingerprint
+  for (const [relPath, existingMeta] of existingFiles.entries()) {
+    const match = relPath.match(/^06_renders\/master_(zh|en)\.(mp4|webm)$/);
+    if (!match) continue;
+    const loc = match[1] as StoryLanguage;
+    if (built.includedRenderPaths.has(relPath)) continue;
+    const existingFp = existingMeta.appProperties?.renderFingerprint;
+    if (existingFp !== built.liveRenderFingerprints[loc]) {
+      const note = `Existing Drive file ${relPath} is out of date with your current project — switch to ${loc.toUpperCase()} in Stage 05, click Stage Film for Drive, and re-sync to replace it.`;
+      if (!renderNotices.includes(note)) {
+        renderNotices.push(note);
       }
     }
   }
@@ -1348,6 +1738,7 @@ export async function planDriveArchiveSync(params: {
     toUpdate,
     unchangedCount,
     totalUploadBytes,
+    renderNotices,
   };
 }
 
@@ -1402,6 +1793,7 @@ export async function executeDriveArchiveSync(params: {
       blob: file.blob,
       sha256: file.sha256,
       relPath: file.relPath,
+      renderFingerprint: file.renderFingerprint,
     });
   }
 
@@ -1425,6 +1817,7 @@ export async function executeDriveArchiveSync(params: {
       blob: file.blob,
       sha256: file.sha256,
       relPath: file.relPath,
+      renderFingerprint: file.renderFingerprint,
     });
   }
 
@@ -1797,7 +2190,12 @@ export async function loadProjectFromDrive(params: {
       videoRenderedNarrationText: sceneData.videoRenderedNarrationText,
       videoInteractionId: sceneData.videoInteractionId,
       videoStatus: videoClipUrl ? 'ready' : 'idle',
-      motionMode: videoClipUrl ? 'ai-video' : sceneData.motionMode || 'cutout-2d',
+      motionMode:
+        sceneData.motionMode === 'cutout-2d'
+          ? 'cutout-2d'
+          : videoClipUrl
+            ? 'ai-video'
+            : 'cutout-2d',
       narrationAudio: activeVoUrl,
       narrationDurationSec: activeLocScene?.narrationDurationSec ?? sceneData.narrationDurationSec,
       recordedNarrationText:

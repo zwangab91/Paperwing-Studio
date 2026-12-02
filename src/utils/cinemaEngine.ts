@@ -1,4 +1,5 @@
-import type { CaptionMode, StoryLanguage, StoryProject, StoryScene } from '../types/studio';
+import type { CaptionMode, SceneMusicMood, StoryLanguage, StoryProject, StoryScene } from '../types/studio';
+import { getProjectAudioLocale, snapshotCurrentAudioLocale } from './audioLocales';
 import {
   computeMusicTransitionProfile,
   getSceneMusicMood,
@@ -13,6 +14,93 @@ export const TITLE_CARD_DURATION_SEC = 2.6;
 export const TITLE_CARD_CROSSFADE_SEC = 0.85;
 export const END_CARD_DURATION_SEC = 3.5;
 export const END_CARD_CROSSFADE_SEC = 1.1;
+
+function mediaValueSignature(val: string | undefined): string {
+  if (!val) return '';
+  if (val.length <= 220) return val;
+  const mid = Math.floor(val.length / 2);
+  return `${val.length}:${val.slice(0, 64)}:${val.slice(mid - 32, mid + 32)}:${val.slice(-64)}`;
+}
+
+/**
+ * Deterministic fingerprint of every visual, caption, voiceover, timing, and music input
+ * that determines the exported film for a given locale (`zh` or `en`).
+ * Used to guarantee Google Drive never uploads a stale or mismatched `06_renders/master_*.mp4`.
+ */
+export async function computeLocaleRenderFingerprint(
+  project: StoryProject,
+  locale: StoryLanguage
+): Promise<string> {
+  const snap = snapshotCurrentAudioLocale(project);
+  const activeLocale = getProjectAudioLocale(snap);
+  const bundle = snap.audioLocales?.[locale];
+
+  const masterTracks =
+    locale === activeLocale
+      ? snap.masterNarrationTracks || bundle?.masterNarrationTracks || {}
+      : bundle?.masterNarrationTracks || {};
+
+  const sortedMasterTracks = Object.keys(masterTracks)
+    .sort()
+    .map((k) => [k, mediaValueSignature(masterTracks[k])]);
+
+  const moods: SceneMusicMood[] = ['heroic-warm', 'somber-tense', 'joyful-finale'];
+  const musicCuesSig = moods.map((m) => [m, mediaValueSignature(snap.musicCues?.[m]?.audio)]);
+
+  const scenesSig = snap.scenes.map((scene) => {
+    const ls = bundle?.scenes?.[scene.id];
+    const isAct = locale === activeLocale;
+    const narrationText = ls?.narrationText ?? (isAct ? scene.narrationText : scene.translationText);
+    const translationText = ls?.translationText ?? (isAct ? scene.translationText : scene.narrationText);
+    const narrationAudio = ls?.narrationAudio ?? (isAct ? scene.narrationAudio : undefined);
+    const narrationDurationSec =
+      ls?.narrationDurationSec ?? (isAct ? scene.narrationDurationSec : undefined);
+    const oneTakeTrackId = ls?.oneTakeTrackId ?? (isAct ? scene.oneTakeTrackId : undefined);
+    const oneTakeStartSec = ls?.oneTakeStartSec ?? (isAct ? scene.oneTakeStartSec : undefined);
+    const oneTakeEndSec = ls?.oneTakeEndSec ?? (isAct ? scene.oneTakeEndSec : undefined);
+
+    return {
+      id: scene.id,
+      title: scene.title,
+      motionMode: scene.motionMode,
+      backgroundTone: scene.backgroundTone,
+      musicMood: scene.musicMood || 'heroic-warm',
+      durationSec: scene.durationSec,
+      keyframe: mediaValueSignature(scene.keyframeImage),
+      video: mediaValueSignature(scene.videoClipUrl),
+      videoDurationSec: scene.videoDurationSec ?? null,
+      narrationText: narrationText || '',
+      translationText: translationText || '',
+      narrationAudio: mediaValueSignature(narrationAudio),
+      narrationDurationSec: narrationDurationSec ?? null,
+      oneTakeTrackId: oneTakeTrackId ?? null,
+      oneTakeStartSec: oneTakeStartSec ?? null,
+      oneTakeEndSec: oneTakeEndSec ?? null,
+    };
+  });
+
+  const payload = JSON.stringify({
+    v: 1,
+    locale,
+    title: snap.title,
+    nativeTitle: snap.nativeTitle,
+    captionMode: snap.captionMode,
+    musicVolume: snap.musicVolume,
+    musicAudio: mediaValueSignature(snap.musicAudio),
+    musicCues: musicCuesSig,
+    masterTracks: sortedMasterTracks,
+    scenes: scenesSig,
+  });
+
+  const bytes = new TextEncoder().encode(payload);
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return `len-${bytes.length}-${payload.slice(0, 48)}`;
+}
 
 export function getSceneOneTakeSpan(
   scene: StoryScene,
@@ -1267,7 +1355,7 @@ export async function exportStoryFilmMp4(params: {
   const webmBlob = await exportStoryFilmWebm({
     project,
     onProgress: (pct, label) => {
-      const scaled = Math.min(88, Math.round(pct * 0.88));
+      const scaled = Math.min(86, Math.round(pct * 0.86));
       onProgress(scaled, label);
     },
     signal,
@@ -1277,28 +1365,109 @@ export async function exportStoryFilmMp4(params: {
     throw new Error('Export cancelled.');
   }
 
-  onProgress(92, 'Encoding universal .mp4 (H.264 + AAC for iMessage & iPhone)...');
+  // Upload recorded stream in 8 MB chunks to stay safely below Cloud Run's 32 MB HTTP body limit
+  const CHUNK_BYTES = 8 * 1024 * 1024;
+  const totalUploadChunks = Math.max(1, Math.ceil(webmBlob.size / CHUNK_BYTES));
+  const ext = webmBlob.type?.startsWith('video/mp4') ? 'mp4' : 'webm';
+  const jobId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `job-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
-  const response = await fetch('/api/export/mp4', {
-    method: 'POST',
-    headers: {
-      'Content-Type': webmBlob.type?.startsWith('video/mp4') ? 'video/mp4' : 'video/webm',
-    },
-    body: webmBlob,
-    signal,
-  });
+  try {
+    for (let idx = 0; idx < totalUploadChunks; idx++) {
+      if (signal.aborted) {
+        throw new Error('Export cancelled.');
+      }
+      const start = idx * CHUNK_BYTES;
+      const end = Math.min(webmBlob.size, start + CHUNK_BYTES);
+      const slice = webmBlob.slice(start, end);
+      const pct = 86 + Math.round(((idx + 1) / totalUploadChunks) * 5);
+      onProgress(
+        pct,
+        totalUploadChunks > 1
+          ? `Uploading stream for MP4 encoding (part ${idx + 1}/${totalUploadChunks})...`
+          : 'Uploading stream for MP4 encoding...'
+      );
 
-  if (!response.ok) {
-    const errPayload = await response.json().catch(() => ({}));
-    throw new Error(
-      typeof errPayload?.error === 'string' && errPayload.error
-        ? errPayload.error
-        : `MP4 conversion failed (status ${response.status}).`
-    );
+      const chunkRes = await fetch(
+        `/api/export/mp4/chunk?jobId=${encodeURIComponent(jobId)}&chunkIndex=${idx}&ext=${ext}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+          },
+          body: slice,
+          signal,
+        }
+      );
+
+      if (!chunkRes.ok) {
+        const errPayload = await chunkRes.json().catch(() => ({}));
+        throw new Error(
+          typeof errPayload?.error === 'string' && errPayload.error
+            ? errPayload.error
+            : `MP4 upload failed on part ${idx + 1}/${totalUploadChunks} (status ${chunkRes.status}).`
+        );
+      }
+    }
+
+    onProgress(93, 'Encoding universal .mp4 (H.264 + AAC for iMessage & iPhone)...');
+    const finRes = await fetch(`/api/export/mp4/finalize?jobId=${encodeURIComponent(jobId)}`, {
+      method: 'POST',
+      signal,
+    });
+    if (!finRes.ok) {
+      const errPayload = await finRes.json().catch(() => ({}));
+      throw new Error(
+        typeof errPayload?.error === 'string' && errPayload.error
+          ? errPayload.error
+          : `MP4 conversion failed (status ${finRes.status}).`
+      );
+    }
+
+    const finData = (await finRes.json()) as {
+      jobId: string;
+      sizeBytes: number;
+      chunkSizeBytes: number;
+      totalChunks: number;
+    };
+
+    const mp4Parts: Blob[] = [];
+    const totalDown = Math.max(1, Number(finData.totalChunks) || 1);
+    for (let idx = 0; idx < totalDown; idx++) {
+      if (signal.aborted) {
+        throw new Error('Export cancelled.');
+      }
+      const pct = 94 + Math.round(((idx + 1) / totalDown) * 5);
+      onProgress(
+        pct,
+        totalDown > 1
+          ? `Downloading encoded .mp4 (part ${idx + 1}/${totalDown})...`
+          : 'Downloading encoded .mp4...'
+      );
+      const downRes = await fetch(
+        `/api/export/mp4/download?jobId=${encodeURIComponent(jobId)}&chunkIndex=${idx}`,
+        { signal }
+      );
+      if (!downRes.ok) {
+        const errPayload = await downRes.json().catch(() => ({}));
+        throw new Error(
+          typeof errPayload?.error === 'string' && errPayload.error
+            ? errPayload.error
+            : `MP4 download failed (status ${downRes.status}).`
+        );
+      }
+      mp4Parts.push(await downRes.blob());
+    }
+
+    const mp4Blob = new Blob(mp4Parts, { type: 'video/mp4' });
+    onProgress(100, 'MP4 export complete');
+    return mp4Blob;
+  } finally {
+    void fetch(`/api/export/mp4/job?jobId=${encodeURIComponent(jobId)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
   }
-
-  const mp4Blob = await response.blob();
-  onProgress(100, 'MP4 export complete');
-  return mp4Blob;
 }
 

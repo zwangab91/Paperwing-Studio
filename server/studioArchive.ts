@@ -2423,24 +2423,9 @@ export async function bootstrapKuafuArchive(kuafuTemplate: StoryProject): Promis
     return;
   }
 
-  // Copy existing uploaded Kuafu rendered films into 06_renders/ if present at root of public/assets/aistudio
+  // Never copy stale legacy MP4/WebM files into 06_renders/ — renders must come from actual exports.
   const rendersDir = resolveSafeChild(kuafuDir, '06_renders');
   await fs.mkdir(rendersDir, { recursive: true });
-
-  const legacyMp4 = resolveSafeChild(
-    ARCHIVE_BASE_DIR,
-    'kuafu-chases-the-sun-paperwing-collage__1__01d65a63.mp4'
-  );
-  if (await fileExists(legacyMp4)) {
-    await fs.copyFile(legacyMp4, resolveSafeChild(rendersDir, 'master_zh.mp4')).catch(() => {});
-  }
-  const legacyWebm = resolveSafeChild(
-    ARCHIVE_BASE_DIR,
-    'kuafu-chases-the-sun-paperwing-collage_5ea9b674.webm'
-  );
-  if (await fileExists(legacyWebm)) {
-    await fs.copyFile(legacyWebm, resolveSafeChild(rendersDir, 'master_zh.webm')).catch(() => {});
-  }
 
   await saveProjectArchive({
     series: 'shanhaijing',

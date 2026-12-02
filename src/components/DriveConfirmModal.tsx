@@ -6,6 +6,7 @@ export interface DriveConfirmationRequest {
   policyNote?: string;
   destinationPath?: string;
   details: string[];
+  warnings?: string[];
   affectedFiles?: string[];
   confirmLabel: string;
   tone?: 'primary' | 'caution';
@@ -85,6 +86,19 @@ export function DriveConfirmModal({
                 </li>
               ))}
             </ul>
+          )}
+
+          {request.warnings && request.warnings.length > 0 && (
+            <div className="space-y-1 rounded-xl border border-[#D63A2A]/25 bg-[#D63A2A]/5 px-4 py-3 text-xs text-[#9A261B]">
+              <p className="font-semibold text-[#D63A2A]">Render Archive Notes (06_renders/)</p>
+              <ul className="space-y-1">
+                {request.warnings.map((w, i) => (
+                  <li key={i} className="leading-snug">
+                    {w}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           {request.affectedFiles && request.affectedFiles.length > 0 && (

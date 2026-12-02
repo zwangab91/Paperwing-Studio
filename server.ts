@@ -398,6 +398,292 @@ async function startServer() {
   });
 
   // Stage 5: Transcode browser-recorded WebM to iPhone/iMessage/QuickTime-compatible MP4 (H.264 + AAC + faststart)
+  const MP4_JOB_ID_REGEX = /^[a-zA-Z0-9_-]{8,64}$/;
+  const MP4_MAX_TOTAL_BYTES = 350 * 1024 * 1024;
+  const MP4_DOWNLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+  const mp4ExportJobs = new Map<
+    string,
+    {
+      dir: string;
+      inputPath: string;
+      outputPath: string;
+      receivedBytes: number;
+      nextChunkIndex: number;
+      createdAt: number;
+      cleanupTimer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  const cleanupMp4Job = (jobId: string) => {
+    const job = mp4ExportJobs.get(jobId);
+    if (!job) return;
+    clearTimeout(job.cleanupTimer);
+    mp4ExportJobs.delete(jobId);
+    void fs.promises.rm(job.dir, { recursive: true, force: true }).catch(() => {});
+  };
+
+  const transcodeInputToMp4 = (
+    inputPath: string,
+    outputPath: string,
+    res: express.Response
+  ): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      const ffmpegArgs = [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-fflags',
+        '+genpts',
+        '-i',
+        inputPath,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '19',
+        '-profile:v',
+        'high',
+        '-level',
+        '4.0',
+        '-pix_fmt',
+        'yuv420p',
+        '-vsync',
+        'cfr',
+        '-r',
+        '30',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-af',
+        'aresample=async=1:first_pts=0',
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        outputPath,
+      ];
+
+      const child = spawn('ffmpeg', ffmpegArgs, {
+        shell: false,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+
+      let stderr = '';
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (stderr.length < 4096) {
+          stderr += chunk.toString('utf8');
+        }
+      });
+
+      const timeout = setTimeout(() => {
+        child.kill('SIGKILL');
+        reject(new Error('MP4 encoding timed out.'));
+      }, 180_000);
+
+      const onClientClose = () => {
+        if (!res.writableEnded && !child.killed) {
+          child.kill('SIGKILL');
+        }
+      };
+      res.once('close', onClientClose);
+
+      child.once('error', (err) => {
+        clearTimeout(timeout);
+        res.off('close', onClientClose);
+        reject(err);
+      });
+
+      child.once('close', (code) => {
+        clearTimeout(timeout);
+        res.off('close', onClientClose);
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(new Error(stderr.trim() || `FFmpeg exited with code ${code}`));
+        }
+      });
+    });
+
+  // Chunked MP4 upload (avoids Cloud Run 32 MB HTTP/1.1 body limit / HTTP 413 for longer films)
+  app.post(
+    '/api/export/mp4/chunk',
+    express.raw({
+      type: ['video/webm', 'video/mp4', 'application/octet-stream'],
+      limit: '16mb',
+    }),
+    async (req, res) => {
+      try {
+        const jobId = String(req.query.jobId || '').trim();
+        const chunkIndex = Number(req.query.chunkIndex);
+        const ext = req.query.ext === 'mp4' ? 'mp4' : 'webm';
+        const payload = req.body;
+
+        if (!MP4_JOB_ID_REGEX.test(jobId)) {
+          res.status(400).json({ error: 'Invalid export job ID.' });
+          return;
+        }
+        if (!Number.isInteger(chunkIndex) || chunkIndex < 0) {
+          res.status(400).json({ error: 'Invalid chunkIndex.' });
+          return;
+        }
+        if (!Buffer.isBuffer(payload) || payload.length === 0) {
+          res.status(400).json({ error: 'Chunk payload is empty.' });
+          return;
+        }
+
+        let job = mp4ExportJobs.get(jobId);
+        if (chunkIndex === 0) {
+          if (payload.length < 16) {
+            res.status(400).json({ error: 'Invalid or truncated video header.' });
+            return;
+          }
+          const isEbmlWebm =
+            payload[0] === 0x1a &&
+            payload[1] === 0x45 &&
+            payload[2] === 0xdf &&
+            payload[3] === 0xa3;
+          const isIsoMp4 = payload.subarray(4, 8).toString('ascii') === 'ftyp';
+          if (!isEbmlWebm && !isIsoMp4) {
+            res.status(400).json({ error: 'Unsupported video container format.' });
+            return;
+          }
+          if (job) {
+            cleanupMp4Job(jobId);
+          }
+          const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'paperwing-mp4-job-'));
+          const inputPath = path.join(dir, isIsoMp4 || ext === 'mp4' ? 'input.mp4' : 'input.webm');
+          const outputPath = path.join(dir, 'output.mp4');
+          const cleanupTimer = setTimeout(() => cleanupMp4Job(jobId), 15 * 60 * 1000);
+          job = {
+            dir,
+            inputPath,
+            outputPath,
+            receivedBytes: 0,
+            nextChunkIndex: 0,
+            createdAt: Date.now(),
+            cleanupTimer,
+          };
+          mp4ExportJobs.set(jobId, job);
+        }
+
+        if (!job) {
+          res.status(404).json({ error: 'Export upload session not found or expired.' });
+          return;
+        }
+        if (chunkIndex !== job.nextChunkIndex) {
+          res.status(409).json({
+            error: `Expected chunk ${job.nextChunkIndex}, received chunk ${chunkIndex}.`,
+          });
+          return;
+        }
+        if (job.receivedBytes + payload.length > MP4_MAX_TOTAL_BYTES) {
+          cleanupMp4Job(jobId);
+          res.status(413).json({ error: 'Recorded film exceeds maximum supported size (350 MB).' });
+          return;
+        }
+
+        if (chunkIndex === 0) {
+          await fs.promises.writeFile(job.inputPath, payload);
+        } else {
+          await fs.promises.appendFile(job.inputPath, payload);
+        }
+        job.receivedBytes += payload.length;
+        job.nextChunkIndex += 1;
+
+        res.json({ jobId, chunkIndex, receivedBytes: job.receivedBytes });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to receive video chunk.';
+        res.status(500).json({ error: message });
+      }
+    }
+  );
+
+  app.post('/api/export/mp4/finalize', async (req, res) => {
+    const jobId = String(req.query.jobId || req.body?.jobId || '').trim();
+    if (!MP4_JOB_ID_REGEX.test(jobId)) {
+      res.status(400).json({ error: 'Invalid export job ID.' });
+      return;
+    }
+    const job = mp4ExportJobs.get(jobId);
+    if (!job || job.receivedBytes < 16) {
+      res.status(404).json({ error: 'Export job not found or incomplete.' });
+      return;
+    }
+
+    try {
+      await transcodeInputToMp4(job.inputPath, job.outputPath, res);
+      // Free raw input WebM immediately after transcode succeeds
+      await fs.promises.rm(job.inputPath, { force: true }).catch(() => {});
+      const stat = await fs.promises.stat(job.outputPath);
+      const totalChunks = Math.max(1, Math.ceil(stat.size / MP4_DOWNLOAD_CHUNK_BYTES));
+      if (!res.headersSent) {
+        res.json({
+          jobId,
+          sizeBytes: stat.size,
+          chunkSizeBytes: MP4_DOWNLOAD_CHUNK_BYTES,
+          totalChunks,
+        });
+      }
+    } catch (error) {
+      cleanupMp4Job(jobId);
+      if (!res.headersSent) {
+        const message = error instanceof Error ? error.message : 'MP4 conversion failed.';
+        res.status(500).json({ error: message });
+      }
+    }
+  });
+
+  app.get('/api/export/mp4/download', async (req, res) => {
+    const jobId = String(req.query.jobId || '').trim();
+    const chunkIndex = Number(req.query.chunkIndex ?? 0);
+    if (!MP4_JOB_ID_REGEX.test(jobId) || !Number.isInteger(chunkIndex) || chunkIndex < 0) {
+      res.status(400).json({ error: 'Invalid download parameters.' });
+      return;
+    }
+    const job = mp4ExportJobs.get(jobId);
+    if (!job) {
+      res.status(404).json({ error: 'Exported MP4 not found or expired.' });
+      return;
+    }
+
+    try {
+      const stat = await fs.promises.stat(job.outputPath);
+      const start = chunkIndex * MP4_DOWNLOAD_CHUNK_BYTES;
+      if (start >= stat.size) {
+        res.status(416).json({ error: 'Chunk index out of range.' });
+        return;
+      }
+      const length = Math.min(MP4_DOWNLOAD_CHUNK_BYTES, stat.size - start);
+      const fh = await fs.promises.open(job.outputPath, 'r');
+      try {
+        const buf = Buffer.allocUnsafe(length);
+        const { bytesRead } = await fh.read(buf, 0, length, start);
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(bytesRead === length ? buf : buf.subarray(0, bytesRead));
+      } finally {
+        await fh.close();
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to download MP4 chunk.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.delete('/api/export/mp4/job', (req, res) => {
+    const jobId = String(req.query.jobId || '').trim();
+    if (MP4_JOB_ID_REGEX.test(jobId)) {
+      cleanupMp4Job(jobId);
+    }
+    res.json({ ok: true });
+  });
+
   app.post(
     '/api/export/mp4',
     express.raw({
@@ -428,89 +714,7 @@ async function startServer() {
 
       try {
         await fs.promises.writeFile(inputPath, payload);
-
-        await new Promise<void>((resolve, reject) => {
-          const ffmpegArgs = [
-            '-y',
-            '-hide_banner',
-            '-loglevel',
-            'error',
-            '-fflags',
-            '+genpts',
-            '-i',
-            inputPath,
-            '-c:v',
-            'libx264',
-            '-preset',
-            'veryfast',
-            '-crf',
-            '19',
-            '-profile:v',
-            'high',
-            '-level',
-            '4.0',
-            '-pix_fmt',
-            'yuv420p',
-            '-vsync',
-            'cfr',
-            '-r',
-            '30',
-            '-c:a',
-            'aac',
-            '-b:a',
-            '192k',
-            '-ar',
-            '48000',
-            '-ac',
-            '2',
-            '-af',
-            'aresample=async=1:first_pts=0',
-            '-shortest',
-            '-movflags',
-            '+faststart',
-            outputPath,
-          ];
-
-          const child = spawn('ffmpeg', ffmpegArgs, {
-            shell: false,
-            stdio: ['ignore', 'ignore', 'pipe'],
-          });
-
-          let stderr = '';
-          child.stderr.on('data', (chunk: Buffer) => {
-            if (stderr.length < 4096) {
-              stderr += chunk.toString('utf8');
-            }
-          });
-
-          const timeout = setTimeout(() => {
-            child.kill('SIGKILL');
-            reject(new Error('MP4 encoding timed out.'));
-          }, 120_000);
-
-          const onClientClose = () => {
-            if (!res.writableEnded && !child.killed) {
-              child.kill('SIGKILL');
-            }
-          };
-          res.once('close', onClientClose);
-
-          child.once('error', (err) => {
-            clearTimeout(timeout);
-            res.off('close', onClientClose);
-            reject(err);
-          });
-
-          child.once('close', (code) => {
-            clearTimeout(timeout);
-            res.off('close', onClientClose);
-            if (code === 0) {
-              resolve();
-            } else {
-              reject(new Error(stderr.trim() || `FFmpeg exited with code ${code}`));
-            }
-          });
-        });
+        await transcodeInputToMp4(inputPath, outputPath, res);
 
         const mp4Buffer = await fs.promises.readFile(outputPath);
         if (!res.headersSent) {

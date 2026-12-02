@@ -436,11 +436,15 @@ export default function App() {
 
       if (plan.toCreate.length === 0 && plan.toUpdate.length === 0) {
         const now = Date.now();
+        const renderHint =
+          plan.renderNotices.length > 0
+            ? ` · ${plan.renderNotices.length} film(s) not staged in Stage 05`
+            : '';
         setDriveSyncByProject((prev) => ({
           ...prev,
           [latest.id]: {
             status: 'synced',
-            message: `Up to date · ${plan.unchangedCount} files match`,
+            message: `Up to date · ${plan.unchangedCount} files match${renderHint}`,
             lastSyncedAt: now,
             folderUrl: plan.existingProjectFolderId
               ? `https://drive.google.com/drive/folders/${plan.existingProjectFolderId}`
@@ -505,9 +509,10 @@ export default function App() {
           policyNote:
             'Unchanged files are skipped by SHA-256 hash. Whenever an existing keyframe, clip, voice track, render, or manuscript is updated in the same folder, its prior take is copied into a sibling _history/ folder in Drive first (accumulating v001, v002, ...).',
           details,
+          warnings: plan.renderNotices.length > 0 ? plan.renderNotices : undefined,
           affectedFiles,
           confirmLabel: 'Confirm & Upload to Drive',
-          tone: plan.toUpdate.length > 0 ? 'caution' : 'primary',
+          tone: plan.toUpdate.length > 0 || plan.renderNotices.length > 0 ? 'caution' : 'primary',
         },
         async () => {
           setDriveSyncByProject((prev) => ({

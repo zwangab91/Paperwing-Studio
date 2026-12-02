@@ -143,9 +143,24 @@ async function resolveImageToInlineData(
 
   // Allow safely loading generated pilot assets stored inside src/assets/images/
   if (imageInput.startsWith('/src/assets/images/')) {
+    const cleanRel = imageInput.split('?')[0].slice(1);
     const assetsRoot = path.resolve(process.cwd(), 'src/assets/images');
-    const candidate = path.resolve(process.cwd(), imageInput.slice(1));
+    const candidate = path.resolve(process.cwd(), cleanRel);
     if (!candidate.startsWith(assetsRoot + path.sep)) {
+      return null;
+    }
+    const buffer = await fs.readFile(candidate);
+    const ext = path.extname(candidate).toLowerCase();
+    const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    return { mimeType, data: buffer.toString('base64') };
+  }
+
+  // Allow safely loading studio archive images stored inside public/assets/aistudio/
+  if (imageInput.startsWith('/assets/aistudio/')) {
+    const cleanRel = imageInput.split('?')[0].slice(1);
+    const archiveRoot = path.resolve(process.cwd(), 'public', 'assets', 'aistudio');
+    const candidate = path.resolve(process.cwd(), 'public', cleanRel);
+    if (!candidate.startsWith(archiveRoot + path.sep)) {
       return null;
     }
     const buffer = await fs.readFile(candidate);
@@ -163,9 +178,20 @@ export async function generateStoryboard(params: {
   language: StoryLanguage;
   sourceText: string;
   useSearchGrounding?: boolean;
+  preserveLockedCast?: boolean;
+  lockedCharacters?: Array<{
+    id: string;
+    name: string;
+    role: string;
+    description: string;
+  }>;
 }) {
   let verifiedFacts = '';
   const groundingSources: GroundingSource[] = [];
+  const lockedCharacters =
+    params.preserveLockedCast && Array.isArray(params.lockedCharacters)
+      ? params.lockedCharacters.filter((c) => c && c.id && c.name)
+      : [];
 
   if (params.useSearchGrounding) {
     const researchResponse = await withV1BetaFallback((ai) =>
@@ -198,26 +224,16 @@ Summarize exact canonical facts (including original classical quotes if it is a 
     }
   }
 
-  const systemInstruction = `You are a master children's picture-book director adapting stories into animated 2D paper-collage films in the exact artistic spirit of Eric Carle's "The Very Hungry Caterpillar" (Illuminated Films adaptation).
-Break the provided story into as many poetic, visually distinct beats as needed so that EVERY single beat fits comfortably inside one continuous 6–11 second animated shot (strictly under the 15s single-shot limit).
-- CRITICAL SHOT-PACING RULE: Each beat becomes one animated shot. Keep each scene's narrationText crisp and lyrical so it reads aloud in 6–11 seconds (roughly 12–24 English words or 18–36 Chinese characters per beat — NEVER long multi-sentence paragraphs). Place scene cuts right at major story reveals, transformations, or location shifts so visual cuts sync naturally with the narration. Always give the final beat a warm, resonant picture-book closing cadence rather than ending abruptly mid-action.
-- CRITICAL CHARACTER CAST & IDENTITY LOCK: Extract EVERY distinct recurring character OR distinct transformation form into the structured "characters" array as its own entry with a short kebab-case id (for example, create separate entries for distinct cast members as well as separate entries for pre-transformation and post-transformation forms). In each character's "description" (and combined in characterBible), explicitly lock IMMUTABLE visual anchors relevant to that subject: exact species/anatomy and build, apparent age, facial features, hair/headwear or surface markings/patterns, exact color palette, attire/garment cut, and recurring signature props. Across EVERY scene's visualPrompt where a character appears (regardless of lighting, weather, or camera angle), explicitly repeat their defining visual anchors so their silhouette, markings, colors, and attire never drift between scenes.
-- CRITICAL PER-SCENE CHARACTER TAGGING ("characterIds"): On EVERY scene, set "characterIds" to the EXACT list of IDs from the "characters" array that visibly appear in that scene's visualPrompt. Use [] (empty array) for pure landscape, environment, or object-only scenes where none of the cast characters visibly appear. NEVER tag a post-transformation form in a pre-transformation scene or vice versa!
-- CRITICAL BACKDROP & LIGHTING CONTINUITY: Consecutive beats happening in the same sequence or time of day MUST share the same backgroundTone and cohesive sky/palette lighting. Never abruptly cut from a saturated painted dusk or night backdrop to a stark blank white studio backdrop on consecutive beats unless the story genuinely shifts time or setting.
-- CRITICAL KEYFRAME-TO-MOTION START-STATE LOCK: Each scene's visualPrompt becomes Frame 0—the exact opening still illustration that AI animation begins from. Therefore, visualPrompt MUST strictly depict the exact START pose and world state of motionPrompt—NEVER the Middle or End outcome! For example, if motionPrompt describes a subject starting in one pose/location, performing an action in the middle, and ending in a new state or transformation, visualPrompt MUST depict the exact opening pose and un-transformed starting state.
-- CRITICAL EXPRESSIVE MOTION CHOREOGRAPHY: Write each scene's motionPrompt in vivid, concrete ENGLISH describing a real Start -> Middle -> End articulated 2D physical action (expressive body posture, jointed limb or appendage movement, head turns, facial expressions, and moving environmental paper layers appropriate to the scene) matching what narrationText describes. NEVER write vague passive descriptions like "gentle cutout motion" or "camera slowly pans".
-- CRITICAL EMOTIONAL ACT SCORING: Assign every scene a musicMood matching its dramatic emotion:
-  * "heroic-warm" — curious openings, wonder, lively journey, determined action
-  * "somber-tense" — danger, hardship, exhaustion, sorrow, quiet sacrifice, suspense
-  * "joyful-finale" — blooming transformation, peaceful reunion, radiant resolution
-  Also craft musicCuePrompts with 3 cohesive instrumental Lyria prompts sharing the same core storybook acoustic ensemble suited to the story's cultural setting and tone, tailored to each mood so the score shifts emotionally with the story.
-- Keep narrationText warm, rhythmic, and read-aloud friendly in the story's native language (${params.language === 'zh' ? 'Simplified Mandarin Chinese' : 'English'})—this single script is used for both voiceover narration and native on-screen captions.
-- Provide translationText as the natural ${params.language === 'zh' ? 'English' : 'Simplified Chinese'} translation of narrationText for bilingual subtitles.
-- Write visualPrompt in vivid, concrete ENGLISH describing full-bleed edge-to-edge 16:9 cut-paper shapes, hand-painted acrylic tissue-paper textures, scissor-cut edges, and composition (never mention picture-frame borders or margins).
-- Keep styleNotes focused ONLY on paper textures, backdrops, lighting, and landscape motifs (do not repeat character anatomy in styleNotes).
-- If a Verified Canonical Fact Sheet is provided below, strictly honor its exact physical descriptions (species, anatomy, silhouette, color markings, attire, key props) across narrationText, translationText, characters, characterBible, palette, and every visualPrompt—correcting any contradictions in the draft.
-- Set referenceMode to "full" whenever characterIds is non-empty, and "style-only" whenever characterIds is empty ([]).
-- Suggest 5 cohesive painted tissue-paper color swatches and a gentle 30-second acoustic storybook chamber music prompt (instrumental only, no vocals).`;
+  const lockedCastSection =
+    lockedCharacters.length > 0
+      ? [
+          '',
+          'LOCKED RECURRING CHARACTER CAST (MUST PRESERVE EXACT IDs & VISUAL IDENTITIES):',
+          ...lockedCharacters.map(
+            (c) => `- id="${c.id}" | name="${c.name}" | role="${c.role}" | locked visual identity: ${c.description}`
+          ),
+        ].join('\n')
+      : '';
 
   const promptBeforeGrounding = [
     `Story Title: ${params.title} (${params.nativeTitle})`,
@@ -225,7 +241,10 @@ Break the provided story into as many poetic, visually distinct beats as needed 
     '',
     'Source Story:',
     params.sourceText,
-  ].join('\n');
+    lockedCastSection,
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const promptAfterGrounding = verifiedFacts
     ? [
@@ -235,6 +254,31 @@ Break the provided story into as many poetic, visually distinct beats as needed 
         verifiedFacts,
       ].join('\n')
     : promptBeforeGrounding;
+
+  const lockedCastDirective =
+    lockedCharacters.length > 0
+      ? `\n- CRITICAL LOCKED CAST CONTINUITY: This story reuses LOCKED recurring character designs from an existing studio archive. You MUST keep EVERY locked character's exact "id", "name", and immutable visual identity description verbatim in the "characters" array (you may add brand-new supporting characters if the story introduces new cast members, but NEVER alter or rename a locked character's id or physical appearance). In every scene's visualPrompt where a locked character appears, strictly repeat their exact locked appearance and include their exact id in "characterIds".`
+      : '';
+
+  const systemInstruction = `You are a master children's picture-book director adapting stories into animated 2D paper-collage films in the exact artistic spirit of Eric Carle's "The Very Hungry Caterpillar" (Illuminated Films adaptation).
+Break the provided story into 5 to 8 cohesive visual beats (or more beats if the source manuscript is long) so that EVERY single beat fits comfortably inside one continuous 6–11 second animated shot (strictly under the 15s single-shot limit).
+- CRITICAL SHOT-PACING RULE: Keep each scene's narrationText crisp and lyrical so it reads aloud in 6–10 seconds (roughly 12–22 English words or 18–34 Chinese characters per beat — NEVER long multi-sentence paragraphs). Always give the final beat a warm, resonant picture-book closing cadence.
+- CRITICAL CHARACTER CAST & IDENTITY LOCK: Extract EVERY distinct recurring character OR distinct transformation form into the structured "characters" array as its own entry with a short kebab-case id (for example, create separate entries for distinct cast members as well as separate entries for pre-transformation and post-transformation forms). In each character's "description" (and combined in characterBible), explicitly lock IMMUTABLE visual anchors relevant to that subject: exact species/anatomy and build, apparent age, facial features (including clean-shaven vs. facial hair), hair/headwear or surface markings/patterns, exact color palette, attire, and recurring signature props. Across EVERY scene's visualPrompt where a character appears (regardless of lighting, weather, or camera angle), explicitly repeat their defining visual anchors so their silhouette, markings, colors, and attire never drift between scenes.${lockedCastDirective}
+- CRITICAL PER-SCENE CHARACTER TAGGING ("characterIds"): On EVERY scene, set "characterIds" to the EXACT list of IDs from the "characters" array that visibly appear in that scene's visualPrompt. Use [] (empty array) for pure landscape, environment, or object-only scenes where none of the cast characters visibly appear. NEVER tag a post-transformation form in a pre-transformation scene or vice versa!
+- CRITICAL BACKDROP & LIGHTING CONTINUITY: Consecutive beats happening in the same sequence or time of day MUST share the same backgroundTone and cohesive sky/palette lighting. Never abruptly cut from a saturated painted dusk or night backdrop to a stark blank white studio backdrop on consecutive beats unless the story genuinely shifts time or setting.
+- CRITICAL KEYFRAME-TO-MOTION START-STATE LOCK: Each scene's visualPrompt becomes Frame 0—the exact opening still illustration that AI animation begins from. Therefore, visualPrompt MUST strictly depict the exact START pose and world state of motionPrompt—NEVER the Middle or End outcome!
+- CRITICAL EXPRESSIVE MOTION CHOREOGRAPHY: Write each scene's motionPrompt in vivid, concrete ENGLISH describing a real Start -> Middle -> End articulated 2D physical action (expressive body posture, jointed limb or appendage movement, head turns, facial expressions, and moving environmental paper layers appropriate to the scene). NEVER write vague passive descriptions like "gentle cutout motion" or "camera slowly pans".
+- CRITICAL EMOTIONAL ACT SCORING: Assign every scene a musicMood matching its dramatic emotion:
+  * "heroic-warm" — curious openings, wonder, lively journey, determined action
+  * "somber-tense" — danger, hardship, exhaustion, sorrow, quiet sacrifice, suspense
+  * "joyful-finale" — blooming transformation, peaceful reunion, radiant resolution
+- Keep narrationText warm, rhythmic, and read-aloud friendly in the story's native language (${params.language === 'zh' ? 'Simplified Mandarin Chinese' : 'English'})—this single script is used for both voiceover narration and native on-screen captions.
+- Provide translationText as the natural ${params.language === 'zh' ? 'English' : 'Simplified Chinese'} translation of narrationText for bilingual subtitles.
+- Write visualPrompt in vivid, concrete ENGLISH describing full-bleed edge-to-edge 16:9 cut-paper shapes, hand-painted acrylic tissue-paper textures, scissor-cut edges, and composition (never mention picture-frame borders or margins).
+- If a Verified Canonical Fact Sheet is provided, strictly honor its exact physical descriptions (species, anatomy, silhouette, color markings, attire, key props) across characters, characterBible, and every scene.
+- Keep styleNotes focused ONLY on paper textures, backdrops, lighting, and landscape motifs (do not repeat character anatomy in styleNotes).
+- Also craft musicCuePrompts with 3 cohesive instrumental Lyria prompts sharing the same core storybook acoustic ensemble suited to the story's cultural setting and tone, tailored to each mood so the score shifts emotionally with the story.
+- Suggest 5 cohesive painted tissue-paper color swatches and a gentle 30-second acoustic storybook chamber music prompt (instrumental only, no vocals).`;
 
   const response = await withV1BetaFallback((ai) =>
     ai.models.generateContent({
@@ -248,50 +292,22 @@ Break the provided story into as many poetic, visually distinct beats as needed 
           properties: {
             characters: {
               type: Type.ARRAY,
-              description:
-                'List of distinct recurring characters or distinct transformation forms so each receives its own dedicated cut-paper reference sheet.',
               items: {
                 type: Type.OBJECT,
                 properties: {
-                  id: {
-                    type: Type.STRING,
-                    description: 'Short lowercase kebab-case identifier (e.g., "protagonist", "companion", "transformed-form").',
-                  },
-                  name: {
-                    type: Type.STRING,
-                    description: 'Concise display name for this character or form.',
-                  },
-                  role: {
-                    type: Type.STRING,
-                    description: 'Brief story role (e.g., "Main protagonist", "Supporting character", "Transformed form").',
-                  },
-                  description: {
-                    type: Type.STRING,
-                    description:
-                      'Detailed immutable cut-paper construction guide for THIS character alone (exact species/anatomy, proportions, apparent age, facial features, color markings, hair/surface features, attire, and signature props).',
-                  },
+                  id: { type: Type.STRING },
+                  name: { type: Type.STRING },
+                  role: { type: Type.STRING },
+                  description: { type: Type.STRING },
                 },
                 required: ['id', 'name', 'role', 'description'],
               },
             },
-            characterBible: {
-              type: Type.STRING,
-              description:
-                'Combined Eric Carle cut-paper character construction guide summarizing all recurring characters.',
-            },
-            styleNotes: {
-              type: Type.STRING,
-              description: 'Concise art-direction notes for paper backdrops, lighting, and signature visual motifs.',
-            },
-            musicPrompt: {
-              type: Type.STRING,
-              description:
-                'Instrumental 30-second gentle acoustic storybook chamber music prompt for Lyria (no vocals).',
-            },
+            characterBible: { type: Type.STRING },
+            styleNotes: { type: Type.STRING },
+            musicPrompt: { type: Type.STRING },
             musicCuePrompts: {
               type: Type.OBJECT,
-              description:
-                'Three cohesive instrumental Lyria prompts sharing the same core storybook acoustic ensemble for warm/adventurous beats, somber/tense beats, and joyful/uplifting finale beats.',
               properties: {
                 heroicWarm: { type: Type.STRING },
                 somberTense: { type: Type.STRING },
@@ -318,13 +334,7 @@ Break the provided story into as many poetic, visually distinct beats as needed 
                 properties: {
                   title: { type: Type.STRING },
                   narrationText: { type: Type.STRING },
-                  translationText: {
-                    type: Type.STRING,
-                    description:
-                      params.language === 'zh'
-                        ? 'Natural English translation of narrationText for bilingual subtitles.'
-                        : 'Natural Simplified Chinese translation of narrationText for bilingual subtitles.',
-                  },
+                  translationText: { type: Type.STRING },
                   visualPrompt: { type: Type.STRING },
                   motionPrompt: { type: Type.STRING },
                   backgroundTone: {
@@ -383,37 +393,32 @@ Break the provided story into as many poetic, visually distinct beats as needed 
   }
   const parsed = JSON.parse(rawText);
 
-  const parsedCharacters: Array<{
-    id: string;
-    name: string;
-    role: string;
-    description: string;
-  }> = Array.isArray(parsed.characters)
-    ? parsed.characters
-        .filter((c: unknown) => Boolean(c && typeof c === 'object'))
-        .map(
-          (
-            c: { id?: string; name?: string; role?: string; description?: string },
-            idx: number
-          ) => {
-            const rawId = String(c.id || c.name || `character-${idx + 1}`)
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, '-')
-              .replace(/^-|-$/g, '');
-            return {
-              id: rawId || `character-${idx + 1}`,
-              name: String(c.name || `Character ${idx + 1}`).trim(),
-              role: String(c.role || 'Story character').trim(),
-              description: String(c.description || '').trim(),
-            };
-          }
-        )
-    : [];
+  const parsedCharacters: Array<{ id: string; name: string; role: string; description: string }> =
+    Array.isArray(parsed.characters)
+      ? parsed.characters
+          .filter((c: unknown) => Boolean(c && typeof c === 'object'))
+          .map(
+            (
+              c: { id?: string; name?: string; role?: string; description?: string },
+              idx: number
+            ) => {
+              const rawId = String(c.id || c.name || `character-${idx + 1}`)
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '');
+              return {
+                id: rawId || `character-${idx + 1}`,
+                name: String(c.name || `Character ${idx + 1}`).trim(),
+                role: String(c.role || 'Story character').trim(),
+                description: String(c.description || '').trim(),
+              };
+            }
+          )
+      : [];
 
-  const validCharacterIds = new Set(parsedCharacters.map((c) => c.id));
+  const validIds = new Set(parsedCharacters.map((c) => c.id));
 
-  // Automatically enforce the 15s single-shot ceiling right in Stage 1 so beats never need manual splitting later
-  const rawScenes: Array<{
+  interface SinglePassSceneRaw {
     title: string;
     narrationText: string;
     translationText: string;
@@ -424,53 +429,44 @@ Break the provided story into as many poetic, visually distinct beats as needed 
     characterIds?: string[];
     referenceMode?: ReferenceMode;
     durationSec: number;
-  }> = Array.isArray(parsed.scenes)
-    ? parsed.scenes.map(
-        (scene: {
-          title: string;
-          narrationText: string;
-          translationText: string;
-          visualPrompt: string;
-          motionPrompt: string;
-          backgroundTone: 'daylight-paper' | 'moonlit-indigo' | 'warm-dusk';
-          musicMood?: SceneMusicMood;
-          characterIds?: string[];
-          referenceMode?: ReferenceMode;
-          durationSec: number;
-        }) => {
-          const cleanIds = Array.isArray(scene.characterIds)
-            ? Array.from(
-                new Set(
-                  scene.characterIds
-                    .map((id) =>
-                      String(id || '')
-                        .toLowerCase()
-                        .replace(/[^a-z0-9]+/g, '-')
-                        .replace(/^-|-$/g, '')
-                    )
-                    .filter((id) => validCharacterIds.has(id))
-                )
+  }
+
+  const rawScenes: SinglePassSceneRaw[] = Array.isArray(parsed.scenes)
+    ? parsed.scenes.map((scene: SinglePassSceneRaw) => {
+        const cleanIds = Array.isArray(scene.characterIds)
+          ? Array.from(
+              new Set(
+                scene.characterIds
+                  .map((id) =>
+                    String(id || '')
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, '-')
+                      .replace(/^-|-$/g, '')
+                  )
+                  .filter((id) => validIds.has(id))
               )
-            : [];
-          return {
-            ...scene,
-            characterIds: cleanIds,
-            referenceMode: cleanIds.length > 0 ? 'full' : 'style-only',
-          };
-        }
-      )
+            )
+          : [];
+        return {
+          ...scene,
+          characterIds: cleanIds,
+          referenceMode: cleanIds.length > 0 ? 'full' : 'style-only',
+          durationSec: Math.max(3, Math.min(15, Number(scene.durationSec) || 7)),
+        };
+      })
     : [];
 
-  const normalizedScenes: typeof rawScenes = [];
+  // Enforce the 15s single-shot ceiling at storyboard time by splitting any beat over ~13.8s estimated speech
+  const normalizedScenes: SinglePassSceneRaw[] = [];
   for (const scene of rawScenes) {
     const estSec = estimateSpeechSecondsServer(scene.narrationText || '', params.language);
     if (estSec > 13.8) {
       try {
-        const parts = Math.max(2, Math.min(5, Math.ceil(estSec / 10)));
+        const parts = Math.max(2, Math.min(5, Math.ceil(estSec / 9.5)));
         const split = await splitStoryBeat({
           storyTitle: params.title,
           language: params.language,
-          characterBible: parsed.characterBible || '',
+          characterBible: String(parsed.characterBible || ''),
           characters: parsedCharacters,
           targetParts: parts,
           scene: {
@@ -490,17 +486,26 @@ Break the provided story into as many poetic, visually distinct beats as needed 
             characterIds: scene.characterIds,
           },
         });
-        normalizedScenes.push(...split.beats);
-        continue;
+        if (Array.isArray(split?.beats) && split.beats.length > 0) {
+          normalizedScenes.push(...(split.beats as SinglePassSceneRaw[]));
+          continue;
+        }
       } catch {
         // Fall through to keep original scene if splitting fails
       }
     }
-    normalizedScenes.push(scene);
+    normalizedScenes.push({
+      ...scene,
+      durationSec: Math.max(3, Math.min(15, Math.ceil(estSec + 0.8))),
+    });
   }
 
   return {
-    ...parsed,
+    characterBible: String(parsed.characterBible || ''),
+    styleNotes: String(parsed.styleNotes || ''),
+    musicPrompt: String(parsed.musicPrompt || ''),
+    musicCuePrompts: parsed.musicCuePrompts,
+    palette: Array.isArray(parsed.palette) ? parsed.palette : [],
     characters: parsedCharacters,
     scenes: normalizedScenes,
     groundingNotes: verifiedFacts,
@@ -883,7 +888,7 @@ export async function generateSceneKeyframe(params: {
     const referenceInstruction = hasTaggedCast
       ? [
           attachedSheetDescriptions.length > 0
-            ? `STRICT PER-CHARACTER IDENTITY LOCK: ${attachedSheetDescriptions.join(' ')} Every tagged subject MUST match their dedicated reference sheet exactly: preserve their exact species/anatomy, proportions, apparent age, facial structure, surface markings/colors, hair or headwear, attire, and signature props without drifting or inventing unmentioned features.`
+            ? `STRICT PER-CHARACTER IDENTITY LOCK: ${attachedSheetDescriptions.join(' ')} Every tagged subject MUST match their dedicated reference sheet exactly: preserve their exact species/anatomy, proportions, apparent age, facial features, surface markings/colors, hair or headwear, attire, and signature props without drifting or inventing unmentioned features.`
             : 'STRICT PER-CHARACTER IDENTITY LOCK: Follow the exact Active Scene Cast Specifications below for every tagged subject’s anatomy, proportions, apparent age, facial features, markings/colors, attire, and props.',
           prevImageIndex !== null
             ? `Attached Image ${prevImageIndex} is an earlier scene frame from this exact same film featuring overlapping cast/craft. Match its painted tissue-paper brushwork, color harmony, and character likeness while staging the NEW camera composition and action described below.`
@@ -1401,14 +1406,14 @@ function buildStorytellerStyleCue(params: {
   isOneTake?: boolean;
   phoneticHint?: string;
 }): string {
-  // Keep ONE steady, unified storyteller timbre across the whole book so scenes never sound like vocal resets
+  // Keep ONE steady, unified warm bedtime storyteller timbre across the whole film (Illuminated Films pacing)
   const basePersona =
     params.language === 'zh'
-      ? 'One steady, warm, articulate standard Mandarin Chinese children’s picture-book storyteller with consistent vocal timbre, natural unhurried pacing, and accurate standard tones (pay careful attention to polyphones and literary characters)'
-      : 'One steady, warm, articulate children’s picture-book storyteller in classic animated film style with consistent vocal timbre and natural unhurried pacing';
+      ? 'One steady, warm, articulate standard Mandarin Chinese children’s picture-book storyteller with consistent vocal timbre, a gently unhurried bedtime read-aloud cadence (relaxed, expressive, never rushed), subtle warmth on dialogue, and accurate standard tones (pay careful attention to polyphones and literary characters)'
+      : 'One steady, warm, articulate children’s picture-book storyteller in classic Illuminated Films style with consistent vocal timbre, a gently unhurried bedtime read-aloud cadence (relaxed, expressive, never rushed), and subtle warmth on dialogue';
 
   const nuance = params.isOneTake
-    ? 'Read the entire story continuously from start to finish as one unbroken, cohesive storybook performance with natural breathing and sentence rhythm—do not insert artificial long pauses between sentences or beats'
+    ? 'Read this chapter continuously from start to finish as one unbroken, cohesive storybook performance with natural breathing and expressive sentence rhythm—do not insert artificial dead-air gaps between sentences'
     : params.mood === 'somber-tense'
       ? 'with gently softer, tender emotional restraint while preserving the exact same baseline storyteller voice and pace'
       : params.mood === 'joyful-finale'
@@ -1777,29 +1782,29 @@ export async function generateOneTakeStoryNarration(params: {
 }) {
   const safeVoices: VoiceName[] = ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'];
   const chosenVoice = safeVoices.includes(params.voiceName) ? params.voiceName : 'Kore';
-  const activeScenes = params.scenes.filter((s) => s.narrationText && s.narrationText.trim());
 
+  const activeScenes = params.scenes.filter((s) => s.narrationText?.trim());
   if (activeScenes.length === 0) {
     throw new Error('At least one scene with narration text is required.');
   }
 
-  // Group scenes into chapters of <= ~65s estimated speech (and <= 6 scenes) so long stories never drift or hit TTS limits
-  const chapters: Array<typeof activeScenes> = [];
-  let currentChapter: typeof activeScenes = [];
+  // Group scenes into chapters of <= 55s estimated speech (and <= 6 scenes) so each One-Take read stays natural & crisp
+  const chapters: Array<Array<typeof activeScenes[number]>> = [];
+  let currentChapter: Array<typeof activeScenes[number]> = [];
   let currentEstSec = 0;
 
   for (const scene of activeScenes) {
     const est = estimateSpeechSecondsServer(scene.narrationText, params.language);
     if (
       currentChapter.length > 0 &&
-      (currentEstSec + est > 65 || currentChapter.length >= 6)
+      (currentEstSec + est > 55 || currentChapter.length >= 6)
     ) {
       chapters.push(currentChapter);
       currentChapter = [];
       currentEstSec = 0;
     }
     currentChapter.push(scene);
-    currentEstSec += est + 1.0;
+    currentEstSec += est + 0.8;
   }
   if (currentChapter.length > 0) {
     chapters.push(currentChapter);

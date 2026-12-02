@@ -14,7 +14,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CaptionMode, SceneMusicMood, StoryProject } from '../types/studio';
-import { requestAcousticMusic } from '../utils/apiClient';
+import { requestAcousticMusic, requestSaveArchiveRender } from '../utils/apiClient';
+import { getDefaultArchiveRef, getProjectAudioLocale } from '../utils/audioLocales';
+import { AudioLocaleSwitcher } from './AudioLocaleSwitcher';
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
@@ -100,6 +102,7 @@ export function StageScreeningRoom({
   const [exportPercent, setExportPercent] = useState(0);
   const [exportLabel, setExportLabel] = useState('');
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportArchiveNote, setExportArchiveNote] = useState<string | null>(null);
   const [exportFormat, setExportFormat] = useState<'mp4' | 'webm'>('mp4');
   const [isBatchMusic, setIsBatchMusic] = useState(false);
   const [mediaVersion, setMediaVersion] = useState(0);
@@ -472,7 +475,7 @@ export function StageScreeningRoom({
           narEl.currentTime = Math.max(0, expectedMasterTime);
           narEl.play().catch(() => {});
         }
-      } else if (isPlaying && activeScene?.narrationAudio) {
+      } else if (isPlaying && activeScene && activeScene.narrationAudio) {
         const sceneAudio = activeScene.narrationAudio;
         const targetKey = `scene:${activeScene.id}:${sceneAudio.length}:${sceneAudio.slice(-20)}`;
         const preRollSec = NARRATION_PREROLL_SEC;
@@ -593,7 +596,13 @@ export function StageScreeningRoom({
       : null;
 
     const hasVoice =
-      !isInTitleCard && !isInEndCard && Boolean(activeSegment?.scene.narrationAudio);
+      !isInTitleCard &&
+      !isInEndCard &&
+      Boolean(
+        activeSegment?.scene &&
+          (activeSegment.scene.narrationAudio ||
+            getSceneOneTakeSpan(activeSegment.scene, project.masterNarrationTracks))
+      );
     const baseVol = Math.max(
       0.03,
       Math.min(0.85, hasVoice ? project.musicVolume * 0.45 : project.musicVolume * 0.75)
@@ -871,14 +880,33 @@ export function StageScreeningRoom({
 
       const safeSlug =
         project.slug.replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '') || 'storybook';
+      const activeLocale = getProjectAudioLocale(project);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${safeSlug}-paperwing-collage.${format}`;
+      link.download = `${safeSlug}-${activeLocale}-paperwing-collage.${format}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+      // Also persist exported master render into the project's studio archive folder (06_renders/)
+      const archiveRef = getDefaultArchiveRef(project);
+      setExportLabel(`Archiving master_${activeLocale}.${format} to ${archiveRef.series}/${archiveRef.project}/06_renders/...`);
+      try {
+        const savedRender = await requestSaveArchiveRender({
+          series: archiveRef.series,
+          projectSlug: archiveRef.project,
+          locale: activeLocale,
+          format,
+          blob,
+        });
+        setExportArchiveNote(
+          `Saved render to public/assets/aistudio/${archiveRef.series}/${archiveRef.project}/06_renders/${savedRender.file}`
+        );
+      } catch {
+        // Browser download already succeeded; ignore non-fatal archive copy error
+      }
     } catch (err) {
       if (!controller.signal.aborted) {
         setExportError(err instanceof Error ? err.message : 'Failed to export film.');
@@ -1036,6 +1064,25 @@ export function StageScreeningRoom({
           )}
         </div>
       </div>
+
+      {/* Picture-locked Audio Track / Language Dub Switcher */}
+      <AudioLocaleSwitcher project={project} onUpdateProject={onUpdateProject} compact />
+
+      {exportArchiveNote && !isExporting && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-[#2B7A4B]/30 bg-[#2B7A4B]/5 px-4 py-2.5 text-xs text-[#2B7A4B]">
+          <span className="inline-flex items-center gap-2 font-mono">
+            <Check className="h-3.5 w-3.5 shrink-0" />
+            {exportArchiveNote}
+          </span>
+          <button
+            type="button"
+            onClick={() => setExportArchiveNote(null)}
+            className="text-[11px] underline hover:opacity-80 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Export progress bar */}
       {isExporting && (

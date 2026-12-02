@@ -483,6 +483,10 @@ export async function runAutoEndToEndPipeline({
 
       if (signal.aborted) return markCancelled();
 
+      if (!Array.isArray(result?.scenes) || result.scenes.length === 0) {
+        throw new Error('Storyboard generation returned no scenes. Please try again.');
+      }
+
       const stamp = Date.now();
       const nextScenes: StoryScene[] = result.scenes.map((scene, idx) => ({
         id: `${working.id}-s-${stamp}-${idx + 1}`,
@@ -694,7 +698,7 @@ export async function runAutoEndToEndPipeline({
     } else if (activeNarrationScenes.length > 0) {
       setStep('narration', {
         status: 'running',
-        detail: `Recording One-Take studio session (${activeNarrationScenes.length} beats, ${autoParams.voiceName})...`,
+        detail: `Recording One-Take studio chapters (${activeNarrationScenes.length} beats, ${autoParams.voiceName})...`,
         completedItems: 0,
         totalItems: activeNarrationScenes.length,
       });
@@ -738,6 +742,10 @@ export async function runAutoEndToEndPipeline({
         }
       >();
 
+      if (!Array.isArray(voiceRes?.segments) || voiceRes.segments.length === 0) {
+        throw new Error('One-Take narration session returned no voiceover segments. Please try again.');
+      }
+
       for (const seg of voiceRes.segments) {
         const hasMasterSpan =
           Boolean(seg.masterTrackId) &&
@@ -778,7 +786,7 @@ export async function runAutoEndToEndPipeline({
               ? { ...s, narrationStatus: s.narrationAudio ? 'ready' : 'idle' }
               : s;
           }
-          const lockedShotSec = Math.max(3, Math.min(15, Math.ceil(item.durationSec + 1.0)));
+          const lockedShotSec = Math.max(3, Math.min(15, Math.ceil(item.durationSec + 0.9)));
           const effectiveGuide = normalizePronunciationGuide(
             prev.pronunciationGuide,
             s.pronunciationNotes
@@ -845,6 +853,10 @@ export async function runAutoEndToEndPipeline({
         );
 
         if (signal.aborted) return;
+
+        if (!Array.isArray(splitRes?.beats) || splitRes.beats.length === 0) {
+          return;
+        }
 
         const splitStamp = Date.now();
         const subScenes: StoryScene[] = splitRes.beats.map((b, i) => ({
@@ -945,7 +957,7 @@ export async function runAutoEndToEndPipeline({
       const finalVoiced = working.scenes.filter((s) => Boolean(s.narrationAudio)).length;
       setStep('narration', {
         status: 'completed',
-        detail: `${finalVoiced}/${working.scenes.length} beats locked (continuous master)`,
+        detail: `${finalVoiced}/${working.scenes.length} beats locked (≤15s)`,
         completedItems: finalVoiced,
         totalItems: working.scenes.length,
       });

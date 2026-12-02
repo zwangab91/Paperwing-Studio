@@ -566,7 +566,7 @@ export function createInitialPilotProjects(): StoryProject[] {
         edgeStyle: 'crisp-scissor',
         backdropStyle: 'archival-cream',
         characterBible:
-          'Kuafu is a heroic, youthful-prime folkloric giant (always clean-shaven with smooth jawline—NEVER a mustache, goatee, stubble, or elderly wrinkles) crafted from bold geometric hand-painted tissue-paper cutouts: warm terracotta-sienna skin, thick wild charcoal-and-indigo shoulder-length cut-paper hair, an indigo and golden-ochre draped tunic, and a tall wood-grain painted staff. The Sun is an oversized blazing disc of layered vermilion, tangerine, and cadmium-yellow painted tissue-paper strips.',
+          'Kuafu is a heroic, youthful-prime folkloric giant (always clean-shaven with smooth jawline, dark expressive eyes, bold black brows—never a beard, mustache, goatee, stubble, or elderly wrinkles) crafted from layered terracotta-sienna, burnt-umber, and indigo hand-painted tissue paper with thick wild dark-indigo cut-paper hair, a draped ochre tunic, and a tall wood-grain painted staff. The Sun is an oversized blazing disc of layered vermilion, tangerine, and cadmium-yellow painted tissue-paper strips.',
         palette: [
           { name: 'Blazing Vermilion', hex: '#E04322', usage: 'Oversized radiant sun core and rays' },
           { name: 'Solar Marigold', hex: '#F5B700', usage: 'Sunbeams and warm sky reflections' },
@@ -575,7 +575,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           { name: 'Peach Blossom Pink', hex: '#E87A90', usage: 'Final blooming peach orchard petals' },
         ],
         styleNotes:
-          'Combine monumental scale with charming Eric Carle scissor-cut warmth: bold jagged olive-and-umber mountain ridges, dramatic radiating cut-paper sun strips, swirling blue tissue river bands, and a joyful pastel-pink and emerald finale.',
+          'Bold Eric Carle painted tissue-paper landscape motifs: layered jagged mountain peaks in olive and umber, dramatic radiating cut-paper sun strips, swirling blue tissue river bands, and a joyful pastel-pink and emerald peach-grove finale.',
       },
       characters: [
         {
@@ -583,7 +583,7 @@ export function createInitialPilotProjects(): StoryProject[] {
           name: 'Kuafu (巨人夸父)',
           role: 'Heroic folkloric giant',
           description:
-            'Heroic, youthful-prime folkloric giant (always clean-shaven with smooth square jawline—NEVER a mustache, goatee, stubble, or elderly wrinkles) crafted from bold geometric hand-painted tissue-paper cutouts: warm terracotta-sienna skin, thick wild charcoal-and-indigo shoulder-length cut-paper hair, an indigo and golden-ochre draped tunic, and a tall wood-grain painted staff.',
+            'Heroic, youthful-prime folkloric giant (always clean-shaven with smooth jawline, dark expressive eyes, bold black brows—never a beard, mustache, goatee, stubble, or elderly wrinkles) crafted from layered terracotta-sienna, burnt-umber, and indigo hand-painted tissue paper with thick wild dark-indigo cut-paper hair, a draped ochre tunic, and a tall wood-grain painted staff.',
           referenceSheetStatus: 'idle',
         },
       ],

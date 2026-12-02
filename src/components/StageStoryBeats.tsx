@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Globe,
   Loader2,
+  Lock,
   Mic,
   Plus,
   Scissors,
@@ -14,6 +15,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { AudioLocaleSwitcher } from './AudioLocaleSwitcher';
 import type {
   CharacterProfile,
   SceneMusicMood,
@@ -101,20 +103,39 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
     });
   };
 
+  const hasLockedCastAvailable = Boolean(project.characters && project.characters.length > 0);
+  const preserveLockedCast = Boolean(project.castLocked && hasLockedCastAvailable);
+
   const handleGenerateStoryboard = async () => {
     setError(null);
     setIsGenerating(true);
     try {
+      const lockedCharsForPrompt = preserveLockedCast
+        ? (project.characters || []).map((c) => ({
+            id: c.id,
+            name: c.name,
+            role: c.role,
+            description: c.description,
+          }))
+        : undefined;
+
       const result = await requestStoryboard({
         title: project.title,
         nativeTitle: project.nativeTitle,
         language: project.language,
         sourceText: project.sourceText,
         useSearchGrounding: Boolean(project.useSearchGrounding),
+        preserveLockedCast,
+        lockedCharacters: lockedCharsForPrompt,
       });
 
+      if (!Array.isArray(result?.scenes) || result.scenes.length === 0) {
+        throw new Error('Storyboard generation returned no scenes. Please try again.');
+      }
+
+      const stamp = Date.now();
       const nextScenes: StoryScene[] = result.scenes.map((scene, idx) => ({
-        id: `${project.id}-s-${Date.now()}-${idx + 1}`,
+        id: `${project.id}-s-${stamp}-${idx + 1}`,
         index: idx + 1,
         title: scene.title,
         narrationText: scene.narrationText,
@@ -139,8 +160,12 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
       }));
 
       onUpdateProject((prev) => {
-        const nextCharacterBible = result.characterBible || prev.styleProfile.characterBible;
+        const keepCastLocked = Boolean(prev.castLocked && prev.characters && prev.characters.length > 0);
+        const nextCharacterBible = keepCastLocked
+          ? prev.styleProfile.characterBible
+          : result.characterBible || prev.styleProfile.characterBible;
         const characterBibleChanged =
+          !keepCastLocked &&
           nextCharacterBible.trim() !== (prev.styleProfile.characterBible || '').trim();
         const hasGroundingTrace = Boolean(
           result.groundingNotes ||
@@ -148,23 +173,39 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
             (result.promptBeforeGrounding && result.promptAfterGrounding)
         );
         const existingCharById = new Map((prev.characters ?? []).map((c) => [c.id, c]));
-        const nextCharacters: CharacterProfile[] | undefined =
-          Array.isArray(result.characters) && result.characters.length > 0
-            ? result.characters.map((c) => {
-                const prevChar = existingCharById.get(c.id);
-                const sameDesc =
-                  prevChar && prevChar.description.trim() === c.description.trim();
-                return {
-                  id: c.id,
-                  name: c.name,
-                  role: c.role,
-                  description: c.description,
-                  referenceSheetImage: sameDesc ? prevChar.referenceSheetImage : undefined,
-                  referenceSheetStatus:
-                    sameDesc && prevChar.referenceSheetImage ? 'ready' : 'idle',
-                };
-              })
-            : prev.characters;
+
+        let nextCharacters: CharacterProfile[] | undefined;
+        if (keepCastLocked) {
+          // Keep every locked character verbatim with its Stage 2 sheet, and append any brand-new cast members
+          const lockedIds = new Set((prev.characters ?? []).map((c) => c.id));
+          const extraChars: CharacterProfile[] = (result.characters || [])
+            .filter((c) => !lockedIds.has(c.id))
+            .map((c) => ({
+              id: c.id,
+              name: c.name,
+              role: c.role,
+              description: c.description,
+              referenceSheetStatus: 'idle',
+            }));
+          nextCharacters = [...(prev.characters ?? []), ...extraChars];
+        } else if (Array.isArray(result.characters) && result.characters.length > 0) {
+          nextCharacters = result.characters.map((c) => {
+            const prevChar = existingCharById.get(c.id);
+            const sameDesc =
+              prevChar && prevChar.description.trim() === c.description.trim();
+            return {
+              id: c.id,
+              name: c.name,
+              role: c.role,
+              description: c.description,
+              referenceSheetImage: sameDesc ? prevChar.referenceSheetImage : undefined,
+              referenceSheetStatus:
+                sameDesc && prevChar.referenceSheetImage ? 'ready' : 'idle',
+            };
+          });
+        } else {
+          nextCharacters = prev.characters;
+        }
 
         const nextMusicCues = result.musicCuePrompts
           ? {
@@ -206,12 +247,14 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           referenceSheetImage: characterBibleChanged ? undefined : prev.referenceSheetImage,
           referenceSheetStatus: characterBibleChanged ? 'idle' : prev.referenceSheetStatus,
           referenceSheetError: characterBibleChanged ? undefined : prev.referenceSheetError,
-          styleProfile: {
-            ...prev.styleProfile,
-            characterBible: nextCharacterBible,
-            styleNotes: result.styleNotes || prev.styleProfile.styleNotes,
-            palette: result.palette?.length ? result.palette.slice(0, 5) : prev.styleProfile.palette,
-          },
+          styleProfile: keepCastLocked
+            ? prev.styleProfile
+            : {
+                ...prev.styleProfile,
+                characterBible: nextCharacterBible,
+                styleNotes: result.styleNotes || prev.styleProfile.styleNotes,
+                palette: result.palette?.length ? result.palette.slice(0, 5) : prev.styleProfile.palette,
+              },
           scenes: nextScenes,
           updatedAt: Date.now(),
         };
@@ -325,6 +368,10 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         return;
       }
 
+      if (!Array.isArray(result?.beats) || result.beats.length === 0) {
+        throw new Error('Beat split returned no sub-beats. Please try again.');
+      }
+
       const stamp = Date.now();
       splitScenes = result.beats.map((b, i) => ({
         id: `${project.id}-split-${stamp}-${i + 1}`,
@@ -426,7 +473,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         return;
       }
 
-      const lockedShotSec = Math.max(3, Math.min(15, Math.ceil(duration + 1.0)));
+      const lockedShotSec = Math.max(3, Math.min(15, Math.ceil(duration + 0.9)));
       setSceneNote(scene.id, null);
       updateScene(scene.id, {
         narrationAudio: result.audioDataUrl,
@@ -495,7 +542,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
     setError(null);
     setIsBatchVoices(true);
     setVoiceSessionNote(
-      'Recording continuous One-Take studio read and auto-slicing into per-scene takes...'
+      'Recording continuous One-Take studio chapters and auto-slicing into per-scene takes...'
     );
 
     // Mark active scenes as generating
@@ -550,6 +597,10 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           masterEndSec?: number;
         }
       >();
+      if (!Array.isArray(res?.segments) || res.segments.length === 0) {
+        throw new Error('One-Take narration session returned no voiceover segments. Please try again.');
+      }
+
       for (const seg of res.segments) {
         const hasMasterSpan =
           Boolean(seg.masterTrackId) &&
@@ -589,7 +640,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
               ? { ...s, narrationStatus: s.narrationAudio ? 'ready' : 'idle' }
               : s;
           }
-          const lockedShotSec = Math.max(3, Math.min(15, Math.ceil(item.durationSec + 1.0)));
+          const lockedShotSec = Math.max(3, Math.min(15, Math.ceil(item.durationSec + 0.9)));
           const effectiveGuide = normalizePronunciationGuide(
             prev.pronunciationGuide,
             s.pronunciationNotes
@@ -671,6 +722,10 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
         },
       });
 
+      if (!Array.isArray(result?.beats) || result.beats.length === 0) {
+        throw new Error('Beat split returned no sub-beats. Please try again.');
+      }
+
       const stamp = Date.now();
       const splitScenes: StoryScene[] = result.beats.map((b, i) => ({
         id: `${project.id}-split-${stamp}-${i + 1}`,
@@ -720,7 +775,8 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
       <div className="flex flex-col gap-4 border-b border-[#E4E1DA] pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <p className="font-mono text-xs text-[#57534E] tabular-nums">
-            Stage 01 · {project.scenes.length} beats · {voicesReady}/{project.scenes.length} voiceovers locked
+            Stage 01 · {project.scenes.length} beats · {voicesReady}/{project.scenes.length}{' '}
+            voiceovers locked
           </p>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-[#18181B]">
             Story, Beats & Voiceover (Audio-First)
@@ -807,24 +863,52 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
 
         <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
           <div className="space-y-1.5">
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-[#18181B] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={Boolean(project.useSearchGrounding)}
-                onChange={(e) =>
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    useSearchGrounding: e.target.checked,
-                    updatedAt: Date.now(),
-                  }))
-                }
-                className="h-3.5 w-3.5 rounded border-[#E4E1DA] accent-[#D63A2A] cursor-pointer"
-              />
-              <Globe className="h-3.5 w-3.5 text-[#57534E]" />
-              <span>Verify canonical details with Google Search before storyboarding</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-[#18181B] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={Boolean(project.useSearchGrounding)}
+                  onChange={(e) =>
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      useSearchGrounding: e.target.checked,
+                      updatedAt: Date.now(),
+                    }))
+                  }
+                  className="h-3.5 w-3.5 rounded border-[#E4E1DA] accent-[#D63A2A] cursor-pointer"
+                />
+                <Globe className="h-3.5 w-3.5 text-[#57534E]" />
+                <span>Verify canonical details with Google Search</span>
+              </label>
+
+              {hasLockedCastAvailable && (
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-[#18181B] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={preserveLockedCast}
+                    onChange={(e) =>
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        castLocked: e.target.checked,
+                        updatedAt: Date.now(),
+                      }))
+                    }
+                    className="h-3.5 w-3.5 rounded border-[#E4E1DA] accent-[#D63A2A] cursor-pointer"
+                  />
+                  <Lock className="h-3.5 w-3.5 text-[#2B7A4B]" />
+                  <span>
+                    Preserve locked cast identities ({project.characters?.length} character
+                    {project.characters?.length === 1 ? '' : 's'})
+                  </span>
+                </label>
+              )}
+            </div>
             <p className="text-xs text-[#57534E]">
-              Step 1: Generate the storyboard beats, then record &amp; lock all voiceovers below.
+              {preserveLockedCast
+                ? `Re-storyboarding will write new scenes mapped to your exact locked cast${
+                    project.castSourceArchive ? ` from ${project.castSourceArchive}` : ''
+                  } without modifying their Stage 2 turnaround sheets or Style Bible.`
+                : 'Gemini will generate a complete cut-paper storyboard, character bible, palette swatches, and emotional score cues.'}
             </p>
           </div>
           <button
@@ -1000,6 +1084,9 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
           </div>
         )}
       </section>
+
+      {/* Picture-Locked Multi-Locale Dubbing Switcher */}
+      <AudioLocaleSwitcher project={project} onUpdateProject={onUpdateProject} />
 
       {/* Audio-First Voiceover & Beat Lock Bar */}
       <section className="rounded-2xl border border-[#E4E1DA] bg-white p-5 space-y-4">
@@ -1214,7 +1301,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-[#57534E]">
+                  <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#57534E]">
                     <select
                       value={scene.backgroundTone}
                       onChange={(e) =>
@@ -1306,7 +1393,7 @@ export function StageStoryBeats({ project, onUpdateProject, onNextStage }: Stage
                     <div className="space-y-1">
                       <div className="flex items-center justify-between gap-2">
                         <label className="block text-xs font-medium text-[#57534E]">
-                          Voiceover & Caption Script ({project.language === 'zh' ? '中文' : 'English'})
+                          Voiceover &amp; Caption Script ({project.language === 'zh' ? '中文' : 'English'})
                         </label>
                         <span
                           className={`font-mono text-[11px] tabular-nums ${

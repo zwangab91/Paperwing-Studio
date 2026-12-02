@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { CustomStoryModal } from './components/CustomStoryModal';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
+import { ArchiveBrowserModal } from './components/ArchiveBrowserModal';
+import { CustomStoryModal, type CustomStoryCreateInput } from './components/CustomStoryModal';
+import {
+  DriveConfirmModal,
+  type DriveConfirmationRequest,
+} from './components/DriveConfirmModal';
 import { PilotGallery } from './components/PilotGallery';
-import { PipelineRail } from './components/PipelineRail';
+import {
+  PipelineRail,
+  type DriveSyncUiState,
+} from './components/PipelineRail';
 import { StageAutoProduce } from './components/StageAutoProduce';
 import { StageKeyframes } from './components/StageKeyframes';
 import { StageMotionAudio } from './components/StageMotionAudio';
@@ -11,16 +20,34 @@ import { StageStyleBible } from './components/StageStyleBible';
 import { TopBar } from './components/TopBar';
 import { createInitialPilotProjects } from './data/pilotStories';
 import type { StageId, StoryLanguage, StoryProject } from './types/studio';
+import { getDefaultArchiveRef, sanitizeArchiveSegment } from './utils/audioLocales';
 import {
   runAutoEndToEndPipeline,
   type AutoPipelineMode,
   type AutoPipelineRunState,
 } from './utils/autoPipelineRunner';
 import {
+  clearCachedAccessToken,
+  googleSignIn,
+  initAuth,
+  logoutGoogle,
+} from './utils/googleAuth';
+import {
+  DriveAuthExpiredError,
+  executeDriveArchiveSync,
+  planDriveArchiveSync,
+} from './utils/googleDriveArchive';
+import {
   deleteProjectFromDb,
   loadSavedProjects,
   saveProjectToDb,
 } from './utils/projectStorage';
+
+function formatMegabytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
 
 export default function App() {
   const [projects, setProjects] = useState<StoryProject[]>(() => createInitialPilotProjects());
@@ -28,8 +55,25 @@ export default function App() {
   const [activeView, setActiveView] = useState<'gallery' | 'workspace'>('gallery');
   const [activeStage, setActiveStage] = useState<StageId>('story');
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+  const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
   const [autoRunState, setAutoRunState] = useState<AutoPipelineRunState | null>(null);
   const [openScreeningOnComplete, setOpenScreeningOnComplete] = useState(true);
+
+  // Google Drive Auth & Sync state (access token is kept strictly in memory)
+  const [googleUser, setGoogleUser] = useState<FirebaseUser | null>(null);
+  const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
+  const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
+  const [driveSyncByProject, setDriveSyncByProject] = useState<Record<string, DriveSyncUiState>>(
+    {}
+  );
+  const [driveRefreshTrigger, setDriveRefreshTrigger] = useState(0);
+  const [pendingDriveConfirm, setPendingDriveConfirm] = useState<{
+    request: DriveConfirmationRequest;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [isDriveActionRunning, setIsDriveActionRunning] = useState(false);
+  const [driveActionProgress, setDriveActionProgress] = useState<string>('');
 
   const autoAbortRef = useRef<AbortController | null>(null);
   const projectsRef = useRef<StoryProject[]>(projects);
@@ -211,6 +255,22 @@ export default function App() {
     };
   }, []);
 
+  // Subscribe to Firebase Auth state (strictly in-memory Drive OAuth access token)
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (user, token) => {
+        setGoogleUser(user);
+        setGoogleAccessToken(token);
+        setGoogleAuthError(null);
+      },
+      (user) => {
+        setGoogleUser(user);
+        setGoogleAccessToken(null);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) || projects[0],
     [projects, activeProjectId]
@@ -232,6 +292,310 @@ export default function App() {
 
   const handleUpdateActiveProject = (updater: (prev: StoryProject) => StoryProject) => {
     updateProjectById(activeProject.id, updater);
+  };
+
+  const handleUpdateArchiveTarget = (series: string, projectSlug: string) => {
+    handleUpdateActiveProject((prev) => {
+      const ref = getDefaultArchiveRef(prev);
+      return {
+        ...prev,
+        archiveRef: {
+          ...ref,
+          series: sanitizeArchiveSegment(series, 'custom'),
+          project: sanitizeArchiveSegment(projectSlug, 'story'),
+          autoSave: false,
+          locked: false,
+        },
+      };
+    });
+  };
+
+  const handleDriveAuthExpired = useCallback((message?: string) => {
+    clearCachedAccessToken();
+    setGoogleAccessToken(null);
+    setGoogleAuthError(
+      message || 'Google Drive session expired. Please sign in with Google again.'
+    );
+  }, []);
+
+  const handleGoogleSignIn = async (): Promise<string | null> => {
+    setIsGoogleSigningIn(true);
+    setGoogleAuthError(null);
+    try {
+      const { user, accessToken } = await googleSignIn();
+      setGoogleUser(user);
+      setGoogleAccessToken(accessToken);
+      return accessToken;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.';
+      setGoogleAuthError(msg);
+      return null;
+    } finally {
+      setIsGoogleSigningIn(false);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    try {
+      await logoutGoogle();
+    } finally {
+      setGoogleUser(null);
+      setGoogleAccessToken(null);
+      setGoogleAuthError(null);
+    }
+  };
+
+  const handleRequestDriveConfirm = useCallback(
+    (request: DriveConfirmationRequest, action: () => Promise<void>) => {
+      setPendingDriveConfirm({ request, onConfirm: action });
+    },
+    []
+  );
+
+  const handleConfirmPendingDriveAction = async () => {
+    if (!pendingDriveConfirm || isDriveActionRunning) return;
+    setIsDriveActionRunning(true);
+    setDriveActionProgress('Working on Google Drive...');
+    try {
+      await pendingDriveConfirm.onConfirm();
+      setPendingDriveConfirm(null);
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        handleDriveAuthExpired(err.message);
+      }
+      setDriveSyncByProject((prev) => ({
+        ...prev,
+        [activeProject.id]: {
+          ...prev[activeProject.id],
+          status: 'error',
+          message: err instanceof Error ? err.message : 'Google Drive action failed.',
+        },
+      }));
+      setPendingDriveConfirm(null);
+    } finally {
+      setIsDriveActionRunning(false);
+      setDriveActionProgress('');
+    }
+  };
+
+  const handleRequestSyncToDrive = async (overrideSeries?: string, overrideProject?: string) => {
+    const latest = projectsRef.current.find((p) => p.id === activeProject.id) || activeProject;
+    let token = googleAccessToken;
+    if (!token) {
+      token = await handleGoogleSignIn();
+      if (!token) return;
+    }
+
+    const baseRef = getDefaultArchiveRef(latest);
+    const series = sanitizeArchiveSegment(overrideSeries || baseRef.series, 'custom');
+    const projectSlug = sanitizeArchiveSegment(overrideProject || baseRef.project, 'story');
+
+    setDriveSyncByProject((prev) => ({
+      ...prev,
+      [latest.id]: {
+        ...prev[latest.id],
+        status: 'planning',
+        progressText: 'Preparing sync plan...',
+        message: undefined,
+      },
+    }));
+
+    try {
+      const plan = await planDriveArchiveSync({
+        token,
+        project: latest,
+        series,
+        projectSlug,
+        onProgress: (text) => {
+          setDriveSyncByProject((prev) => ({
+            ...prev,
+            [latest.id]: {
+              ...prev[latest.id],
+              status: 'planning',
+              progressText: text,
+            },
+          }));
+        },
+      });
+
+      if (plan.isLockedInDrive) {
+        setDriveSyncByProject((prev) => ({
+          ...prev,
+          [latest.id]: {
+            ...prev[latest.id],
+            status: 'error',
+            message: `Google Drive folder "${plan.archiveKey}" is locked as Golden Master. Unlock it in Browse or change the destination folder above.`,
+            folderUrl: plan.existingProjectFolderId
+              ? `https://drive.google.com/drive/folders/${plan.existingProjectFolderId}`
+              : prev[latest.id]?.folderUrl,
+          },
+        }));
+        return;
+      }
+
+      if (plan.toCreate.length === 0 && plan.toUpdate.length === 0) {
+        const now = Date.now();
+        setDriveSyncByProject((prev) => ({
+          ...prev,
+          [latest.id]: {
+            status: 'synced',
+            message: `Up to date · ${plan.unchangedCount} files match`,
+            lastSyncedAt: now,
+            folderUrl: plan.existingProjectFolderId
+              ? `https://drive.google.com/drive/folders/${plan.existingProjectFolderId}`
+              : prev[latest.id]?.folderUrl,
+          },
+        }));
+        setProjects((prevList) =>
+          prevList.map((p) => {
+            if (p.id !== latest.id) return p;
+            const next: StoryProject = {
+              ...p,
+              archiveRef: {
+                ...getDefaultArchiveRef(p),
+                series: plan.series,
+                project: plan.project,
+                autoSave: false,
+                lastSyncedAt: now,
+              },
+            };
+            void saveProjectToDb(next);
+            return next;
+          })
+        );
+        setDriveRefreshTrigger((n) => n + 1);
+        return;
+      }
+
+      // Reset rail back to idle while waiting for explicit user confirmation
+      setDriveSyncByProject((prev) => ({
+        ...prev,
+        [latest.id]: {
+          ...prev[latest.id],
+          status: prev[latest.id]?.lastSyncedAt ? 'synced' : 'idle',
+          progressText: undefined,
+        },
+      }));
+
+      const affectedFiles = [
+        ...plan.toUpdate.map((u) => `Update: ${u.file.relPath}`),
+        ...plan.toCreate.map((f) => `Create: ${f.relPath}`),
+      ];
+      const details: string[] = [
+        `New files to upload: ${plan.toCreate.length}`,
+        `Existing files to update: ${plan.toUpdate.length}${
+          plan.toUpdate.length > 0
+            ? ' (previous takes backed up to _history/ first)'
+            : ''
+        }`,
+        `Unchanged files skipped (SHA-256 match): ${plan.unchangedCount}`,
+        `Total upload size: ${formatMegabytes(plan.totalUploadBytes)}`,
+      ];
+
+      const confirmedToken = token;
+      handleRequestDriveConfirm(
+        {
+          title: 'Sync Studio Archive to Google Drive',
+          destinationPath: plan.folderDisplayPath,
+          description:
+            plan.toUpdate.length > 0
+              ? 'Review and confirm updating this production archive in your Google Drive.'
+              : 'Review and confirm creating this studio production archive inside your Google Drive. All 6 departments (story, lookdev, scenes, audio, subtitles, and renders) will be preserved.',
+          policyNote:
+            'Unchanged files are skipped by SHA-256 hash. Whenever an existing keyframe, clip, voice track, render, or manuscript is updated in the same folder, its prior take is copied into a sibling _history/ folder in Drive first (accumulating v001, v002, ...).',
+          details,
+          affectedFiles,
+          confirmLabel: 'Confirm & Upload to Drive',
+          tone: plan.toUpdate.length > 0 ? 'caution' : 'primary',
+        },
+        async () => {
+          setDriveSyncByProject((prev) => ({
+            ...prev,
+            [latest.id]: {
+              ...prev[latest.id],
+              status: 'syncing',
+              progressText: 'Starting Google Drive upload...',
+            },
+          }));
+          const result = await executeDriveArchiveSync({
+            token: confirmedToken,
+            plan,
+            onProgress: (text) => {
+              setDriveActionProgress(text);
+              setDriveSyncByProject((prev) => ({
+                ...prev,
+                [latest.id]: {
+                  ...prev[latest.id],
+                  status: 'syncing',
+                  progressText: text,
+                },
+              }));
+            },
+          });
+          setDriveSyncByProject((prev) => ({
+            ...prev,
+            [latest.id]: {
+              status: 'synced',
+              lastSyncedAt: result.syncedAt,
+              folderUrl: result.folderUrl,
+              message: `Synced ${result.createdCount + result.updatedCount} files`,
+            },
+          }));
+          setProjects((prevList) =>
+            prevList.map((p) => {
+              if (p.id !== latest.id) return p;
+              const next: StoryProject = {
+                ...p,
+                archiveRef: {
+                  ...getDefaultArchiveRef(p),
+                  series: result.series,
+                  project: result.project,
+                  autoSave: false,
+                  lastSyncedAt: result.syncedAt,
+                },
+              };
+              void saveProjectToDb(next);
+              return next;
+            })
+          );
+          setDriveRefreshTrigger((n) => n + 1);
+        }
+      );
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        handleDriveAuthExpired(err.message);
+      }
+      setDriveSyncByProject((prev) => ({
+        ...prev,
+        [latest.id]: {
+          ...prev[latest.id],
+          status: 'error',
+          message: err instanceof Error ? err.message : 'Failed to inspect Google Drive archive.',
+        },
+      }));
+    }
+  };
+
+  const handleLoadedArchiveProject = (loaded: StoryProject) => {
+    setProjects((prev) => {
+      const exists = prev.some((p) => p.id === loaded.id);
+      if (exists) {
+        return prev.map((p) => (p.id === loaded.id ? loaded : p));
+      }
+      return [...prev, loaded];
+    });
+    void saveProjectToDb(loaded);
+    setActiveProjectId(loaded.id);
+    setActiveView('workspace');
+    setDriveSyncByProject((prev) => ({
+      ...prev,
+      [loaded.id]: {
+        ...prev[loaded.id],
+        status: 'synced',
+        lastSyncedAt: loaded.archiveRef?.lastSyncedAt || Date.now(),
+      },
+    }));
   };
 
   const handleStopAutoPipeline = () => {
@@ -276,47 +640,65 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleCreateCustomStory = (input: {
-    title: string;
-    nativeTitle: string;
-    language: StoryLanguage;
-    sourceText: string;
-  }) => {
+  const handleCreateCustomStory = (input: CustomStoryCreateInput) => {
     const id = `custom-${Date.now()}`;
-    const slug = input.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'custom-story';
+    const slug =
+      input.archiveProject ||
+      input.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') ||
+      'custom-story';
+
+    const hasInheritedCast = Boolean(
+      input.inheritedCharacters && input.inheritedCharacters.length > 0
+    );
 
     const newProject: StoryProject = {
       id,
       slug,
       title: input.title,
       nativeTitle: input.nativeTitle,
-      subtitle: 'Custom story pipeline',
+      subtitle: hasInheritedCast
+        ? `Reusing locked cast from ${input.castSourceArchive || 'studio archive'}`
+        : 'Custom story pipeline',
       language: input.language,
+      activeAudioLocale: input.language,
+      archiveRef: {
+        series: sanitizeArchiveSegment(input.archiveSeries || 'custom', 'custom'),
+        project: sanitizeArchiveSegment(slug, 'custom-story'),
+        autoSave: false,
+      },
+      castLocked: hasInheritedCast,
+      castSourceArchive: input.castSourceArchive,
       isPilot: false,
       coverImage: '',
       sourceText: input.sourceText,
       voiceName: input.language === 'zh' ? 'Kore' : 'Zephyr',
       imageQuality: 'high',
       videoClipDuration: 'auto',
-      styleProfile: {
-        paperTexture: 'rich-acrylic',
-        edgeStyle: 'crisp-scissor',
-        backdropStyle: 'archival-cream',
-        characterBible:
-          'Characters constructed from bold, overlapping hand-painted acrylic tissue-paper cutouts with visible brush grain, sponge mottling, and crisp scissor-cut paper silhouettes.',
-        palette: [
-          { name: 'Cinnabar Red', hex: '#D63A2A', usage: 'Hero focal accents' },
-          { name: 'Meadow Green', hex: '#2E8B57', usage: 'Foliage and organic forms' },
-          { name: 'Sunburst Ochre', hex: '#F2B705', usage: 'Warm light and highlights' },
-          { name: 'Indigo Wash', hex: '#1E3A5F', usage: 'Sky, water, and night shadows' },
-          { name: 'Warm Sienna', hex: '#A95C32', usage: 'Earth, wood, and pathways' },
-        ],
-        styleNotes:
-          'Use clean archival cream-white paper backgrounds with luminous translucent tissue overlaps and zero 3D CGI rendering.',
-      },
+      styleProfile: input.inheritedStyleProfile
+        ? {
+            ...input.inheritedStyleProfile,
+            palette: input.inheritedStyleProfile.palette.map((p) => ({ ...p })),
+          }
+        : {
+            paperTexture: 'rich-acrylic',
+            edgeStyle: 'crisp-scissor',
+            backdropStyle: 'archival-cream',
+            characterBible:
+              'Characters constructed from bold, overlapping hand-painted acrylic tissue-paper cutouts with visible brush grain, sponge mottling, and crisp scissor-cut paper silhouettes.',
+            palette: [
+              { name: 'Cinnabar Red', hex: '#D63A2A', usage: 'Hero focal accents' },
+              { name: 'Meadow Green', hex: '#2E8B57', usage: 'Foliage and organic forms' },
+              { name: 'Sunburst Ochre', hex: '#F2B705', usage: 'Warm light and highlights' },
+              { name: 'Indigo Wash', hex: '#1E3A5F', usage: 'Sky, water, and night shadows' },
+              { name: 'Warm Sienna', hex: '#A95C32', usage: 'Earth, wood, and pathways' },
+            ],
+            styleNotes:
+              'Use clean archival cream-white paper backgrounds with luminous translucent tissue overlaps and zero 3D CGI rendering.',
+          },
+      characters: input.inheritedCharacters,
       referenceSheetStatus: 'idle',
       musicPrompt:
         input.language === 'zh'
@@ -337,6 +719,8 @@ export default function App() {
           motionPrompt: 'Gentle 2D paper-cutout stop-motion animation.',
           backgroundTone: 'daylight-paper',
           musicMood: 'heroic-warm',
+          characterIds: input.inheritedCharacters?.map((c) => c.id),
+          referenceMode: hasInheritedCast ? 'full' : 'auto',
           durationSec: 6,
           keyframeStatus: 'idle',
           videoStatus: 'idle',
@@ -406,9 +790,42 @@ export default function App() {
             isAutoRunning={
               autoRunState?.status === 'running' && autoRunState.projectId === activeProject.id
             }
+            hasUnsavedChanges={(() => {
+              const ref = getDefaultArchiveRef(activeProject);
+              const syncedAt =
+                driveSyncByProject[activeProject.id]?.lastSyncedAt ?? ref.lastSyncedAt ?? 0;
+              const hasAnyGeneratedMedia =
+                Boolean(activeProject.referenceSheetImage) ||
+                Boolean(activeProject.characters?.some((c) => Boolean(c.referenceSheetImage))) ||
+                activeProject.scenes.some(
+                  (s) =>
+                    Boolean(s.keyframeImage) ||
+                    Boolean(s.videoClipUrl) ||
+                    Boolean(s.narrationAudio)
+                );
+              return syncedAt > 0
+                ? activeProject.updatedAt > syncedAt + 1000
+                : hasAnyGeneratedMedia;
+            })()}
             onSelectProject={(id) => setActiveProjectId(id)}
             onSelectStage={(stage) => setActiveStage(stage)}
             onResetPilot={handleResetPilot}
+            onUpdateArchiveTarget={handleUpdateArchiveTarget}
+            onOpenArchiveModal={() => setIsArchiveModalOpen(true)}
+            googleUser={googleUser}
+            isGoogleConnected={Boolean(googleAccessToken)}
+            isGoogleSigningIn={isGoogleSigningIn}
+            googleAuthError={googleAuthError}
+            driveSyncState={driveSyncByProject[activeProject.id]}
+            onGoogleSignIn={() => {
+              void handleGoogleSignIn();
+            }}
+            onGoogleSignOut={() => {
+              void handleGoogleSignOut();
+            }}
+            onSyncToDrive={() => {
+              void handleRequestSyncToDrive();
+            }}
           />
 
           <main className="flex-1 min-w-0 px-6 py-8 lg:px-10 lg:py-10">
@@ -474,8 +891,43 @@ export default function App() {
 
       <CustomStoryModal
         isOpen={isNewModalOpen}
+        existingProjects={projects}
         onClose={() => setIsNewModalOpen(false)}
         onCreate={handleCreateCustomStory}
+      />
+
+      <ArchiveBrowserModal
+        isOpen={isArchiveModalOpen}
+        isGoogleConnected={Boolean(googleAccessToken)}
+        googleUserEmail={googleUser?.email}
+        googleAccessToken={googleAccessToken}
+        isGoogleSigningIn={isGoogleSigningIn}
+        googleAuthError={googleAuthError}
+        driveRefreshTrigger={driveRefreshTrigger}
+        onClose={() => setIsArchiveModalOpen(false)}
+        onLoadedProject={handleLoadedArchiveProject}
+        onGoogleSignIn={() => {
+          void handleGoogleSignIn();
+        }}
+        onGoogleSignOut={() => {
+          void handleGoogleSignOut();
+        }}
+        onRequestDriveConfirm={handleRequestDriveConfirm}
+        onDriveAuthExpired={handleDriveAuthExpired}
+      />
+
+      <DriveConfirmModal
+        request={pendingDriveConfirm?.request ?? null}
+        isRunning={isDriveActionRunning}
+        progressText={driveActionProgress}
+        onConfirm={() => {
+          void handleConfirmPendingDriveAction();
+        }}
+        onCancel={() => {
+          if (!isDriveActionRunning) {
+            setPendingDriveConfirm(null);
+          }
+        }}
       />
     </div>
   );

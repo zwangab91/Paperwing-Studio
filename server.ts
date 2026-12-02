@@ -18,33 +18,85 @@ import {
   normalizeOmniDurationSec,
   splitStoryBeat,
 } from './server/geminiPipeline.ts';
+import {
+  ARCHIVE_BASE_DIR,
+  ArchiveLockedError,
+  bootstrapKuafuArchive,
+  listArchiveExtraFiles,
+  listArchiveFileHashes,
+  listArchiveHistory,
+  listArchives,
+  listCastLibrary,
+  loadProjectArchive,
+  restoreArchiveTake,
+  saveArchiveRender,
+  saveProjectArchive,
+  setArchiveLock,
+  writeArchiveAssetChunk,
+} from './server/studioArchive.ts';
+import { createInitialPilotProjects } from './src/data/pilotStories.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '50mb' }));
+  app.use(express.json({ limit: '200mb' }));
+
+  // Serve studio archive media directly with revalidation so edits on disk reflect immediately
+  app.use(
+    '/assets/aistudio',
+    express.static(ARCHIVE_BASE_DIR, {
+      etag: true,
+      lastModified: true,
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'no-cache');
+      },
+    })
+  );
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, hasKey: Boolean(process.env.GEMINI_API_KEY) });
   });
 
-  // Stage 1: Story & Beat Breakdown
+  // Stage 1: Story & Scene Beat Breakdown
   app.post('/api/pipeline/storyboard', async (req, res) => {
     try {
-      const { title, nativeTitle, language, sourceText, useSearchGrounding } = req.body ?? {};
+      const {
+        title,
+        nativeTitle,
+        language,
+        sourceText,
+        useSearchGrounding,
+        preserveLockedCast,
+        lockedCharacters,
+      } = req.body ?? {};
       if (!sourceText || typeof sourceText !== 'string' || !sourceText.trim()) {
         res.status(400).json({ error: 'Please provide story text before generating a storyboard.' });
         return;
       }
+      if (sourceText.length > 40_000) {
+        res.status(400).json({ error: 'Story text is too long (maximum 40,000 characters).' });
+        return;
+      }
       const result = await generateStoryboard({
-        title: String(title || 'Untitled Story'),
-        nativeTitle: String(nativeTitle || title || 'Untitled Story'),
+        title: String(title || 'Untitled Story').slice(0, 200),
+        nativeTitle: String(nativeTitle || title || 'Untitled Story').slice(0, 200),
         language: language === 'zh' ? 'zh' : 'en',
         sourceText: sourceText.trim(),
         useSearchGrounding: Boolean(useSearchGrounding),
+        preserveLockedCast: Boolean(preserveLockedCast),
+        lockedCharacters: Array.isArray(lockedCharacters)
+          ? lockedCharacters.map(
+              (c: { id?: string; name?: string; role?: string; description?: string }) => ({
+                id: String(c.id || ''),
+                name: String(c.name || ''),
+                role: String(c.role || 'Story character'),
+                description: String(c.description || ''),
+              })
+            )
+          : undefined,
       });
       res.json(result);
     } catch (error) {
@@ -477,6 +529,240 @@ async function startServer() {
     }
   );
 
+  // --- Studio Production Archive Routes (public/assets/aistudio/<series>/<project>) ---
+  app.get('/api/archive/list', async (_req, res) => {
+    try {
+      const archives = await listArchives();
+      res.json({ archives });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to list studio archives.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/archive/cast-library', async (_req, res) => {
+    try {
+      const entries = await listCastLibrary();
+      res.json({ entries });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to read cast library.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/archive/load', async (req, res) => {
+    try {
+      const series = String(req.query.series || '');
+      const project = String(req.query.project || '');
+      if (!series.trim() || !project.trim()) {
+        res.status(400).json({ error: 'Both series and project query parameters are required.' });
+        return;
+      }
+      const loaded = await loadProjectArchive(series, project);
+      res.json({ project: loaded });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to load studio archive.';
+      const status = message.toLowerCase().includes('not found') ? 404 : 400;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post(
+    '/api/archive/upload-asset',
+    express.raw({
+      type: '*/*',
+      limit: '25mb',
+    }),
+    async (req, res) => {
+      try {
+        const series = String(req.query.series || '');
+        const projectSlug = String(req.query.project || '');
+        const relPath = String(req.query.relPath || '');
+        const chunkIndex = Math.max(0, Number.parseInt(String(req.query.chunkIndex || '0'), 10) || 0);
+        const totalChunks = Math.max(1, Number.parseInt(String(req.query.totalChunks || '1'), 10) || 1);
+        const payload = req.body;
+
+        if (!series.trim() || !projectSlug.trim() || !relPath.trim()) {
+          res.status(400).json({ error: 'series, project, and relPath parameters are required.' });
+          return;
+        }
+        if (!Buffer.isBuffer(payload) || payload.length === 0) {
+          res.status(400).json({ error: 'Asset payload is empty.' });
+          return;
+        }
+
+        const saved = await writeArchiveAssetChunk({
+          series,
+          projectSlug,
+          relPath,
+          chunkIndex,
+          totalChunks,
+          buffer: payload,
+        });
+        res.json(saved);
+      } catch (error) {
+        const status = error instanceof ArchiveLockedError ? 423 : 400;
+        const message = error instanceof Error ? error.message : 'Failed to upload archive asset.';
+        res.status(status).json({ error: message });
+      }
+    }
+  );
+
+  app.post('/api/archive/save', async (req, res) => {
+    try {
+      const { series, projectSlug, project } = req.body ?? {};
+      if (!project || typeof project !== 'object') {
+        res.status(400).json({ error: 'Project payload is required to save studio archive.' });
+        return;
+      }
+      const result = await saveProjectArchive({
+        series: String(series || project.archiveRef?.series || 'custom'),
+        projectSlug: String(projectSlug || project.archiveRef?.project || project.slug || 'story'),
+        project,
+      });
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof ArchiveLockedError ? 423 : 400;
+      const message = error instanceof Error ? error.message : 'Failed to save studio archive.';
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post(
+    '/api/archive/save-render',
+    express.raw({
+      type: ['video/mp4', 'video/webm', 'application/octet-stream'],
+      limit: '250mb',
+    }),
+    async (req, res) => {
+      try {
+        const series = String(req.query.series || '');
+        const projectSlug = String(req.query.project || '');
+        const locale = req.query.locale === 'en' ? 'en' : 'zh';
+        const format = req.query.format === 'webm' ? 'webm' : 'mp4';
+        const payload = req.body;
+        if (!series.trim() || !projectSlug.trim()) {
+          res.status(400).json({ error: 'Series and project parameters are required.' });
+          return;
+        }
+        if (!Buffer.isBuffer(payload) || payload.length < 16) {
+          res.status(400).json({ error: 'Render payload is empty or invalid.' });
+          return;
+        }
+        const saved = await saveArchiveRender({
+          series,
+          projectSlug,
+          locale,
+          format,
+          buffer: payload,
+        });
+        res.json(saved);
+      } catch (error) {
+        const status = error instanceof ArchiveLockedError ? 423 : 400;
+        const message = error instanceof Error ? error.message : 'Failed to save rendered film.';
+        res.status(status).json({ error: message });
+      }
+    }
+  );
+
+  app.post('/api/archive/lock', async (req, res) => {
+    try {
+      const { series, projectSlug, locked } = req.body ?? {};
+      if (!series || !projectSlug) {
+        res.status(400).json({ error: 'Both series and projectSlug are required.' });
+        return;
+      }
+      const result = await setArchiveLock({
+        series: String(series),
+        projectSlug: String(projectSlug),
+        locked: Boolean(locked),
+      });
+      res.json(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to update archive lock.';
+      const status = message.toLowerCase().includes('not found') ? 404 : 400;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.get('/api/archive/history', async (req, res) => {
+    try {
+      const series = String(req.query.series || '');
+      const project = String(req.query.project || '');
+      if (!series.trim() || !project.trim()) {
+        res.status(400).json({ error: 'Both series and project query parameters are required.' });
+        return;
+      }
+      const result = await listArchiveHistory(series, project);
+      res.json(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to list archive take history.';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.get('/api/archive/hashes', async (req, res) => {
+    try {
+      const series = String(req.query.series || '');
+      const project = String(req.query.project || '');
+      if (!series.trim() || !project.trim()) {
+        res.status(400).json({ error: 'Both series and project query parameters are required.' });
+        return;
+      }
+      const result = await listArchiveFileHashes(series, project);
+      res.json(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to read archive file hashes.';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.get('/api/archive/extra-files', async (req, res) => {
+    try {
+      const series = String(req.query.series || '');
+      const project = String(req.query.project || '');
+      if (!series.trim() || !project.trim()) {
+        res.status(400).json({ error: 'Both series and project query parameters are required.' });
+        return;
+      }
+      const result = await listArchiveExtraFiles(series, project);
+      res.json(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to list extra archive files.';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/archive/restore-take', async (req, res) => {
+    try {
+      const { series, projectSlug, historyRelPath } = req.body ?? {};
+      if (!series || !projectSlug || !historyRelPath) {
+        res.status(400).json({ error: 'series, projectSlug, and historyRelPath are required.' });
+        return;
+      }
+      const result = await restoreArchiveTake({
+        series: String(series),
+        projectSlug: String(projectSlug),
+        historyRelPath: String(historyRelPath),
+      });
+      res.json(result);
+    } catch (error) {
+      const status = error instanceof ArchiveLockedError ? 423 : 400;
+      const message = error instanceof Error ? error.message : 'Failed to restore previous take.';
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // Bootstrap shanhaijing/kuafu archive folder immediately on startup if not yet initialized
+  try {
+    const kuafuPilot = createInitialPilotProjects().find((p) => p.id === 'pilot-kuafu');
+    if (kuafuPilot) {
+      await bootstrapKuafuArchive(kuafuPilot);
+    }
+  } catch (err) {
+    console.warn('Kuafu archive bootstrap skipped:', err);
+  }
+
   if (!isProduction) {
     const vite = await createViteServer({
       server: {
@@ -499,9 +785,12 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Paperwing Studio running on http://0.0.0.0:${PORT}`);
   });
+  // Disable Node's 5-minute default requestTimeout so legitimate long media/TTS jobs aren't dropped mid-stream
+  server.requestTimeout = 0;
+  server.keepAliveTimeout = 65_000;
 }
 
 startServer().catch((err) => {

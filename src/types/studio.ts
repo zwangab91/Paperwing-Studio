@@ -102,6 +102,37 @@ export interface GroundingTrace {
   generatedAt: number;
 }
 
+export interface ArchiveRef {
+  series: string;
+  project: string;
+  autoSave: boolean;
+  locked?: boolean;
+  lastSyncedAt?: number;
+}
+
+export interface LocaleSceneAudio {
+  narrationText: string;
+  translationText?: string;
+  narrationAudio?: string;
+  narrationDurationSec?: number;
+  recordedNarrationText?: string;
+  recordedPronunciationGuide?: string;
+  oneTakeTrackId?: string;
+  oneTakeStartSec?: number;
+  oneTakeEndSec?: number;
+  pauseAfterSec?: number;
+  pronunciationNotes?: string;
+}
+
+export interface LocaleAudioBundle {
+  language: StoryLanguage;
+  voiceName: VoiceName;
+  pronunciationGuide?: string;
+  masterNarrationTracks?: Record<string, string>;
+  scenes: Record<string, LocaleSceneAudio>;
+  updatedAt: number;
+}
+
 export interface StoryProject {
   id: string;
   slug: string;
@@ -109,6 +140,11 @@ export interface StoryProject {
   nativeTitle: string;
   subtitle: string;
   language: StoryLanguage;
+  activeAudioLocale?: StoryLanguage;
+  audioLocales?: Partial<Record<StoryLanguage, LocaleAudioBundle>>;
+  archiveRef?: ArchiveRef;
+  castLocked?: boolean;
+  castSourceArchive?: string;
   isPilot: boolean;
   coverImage: string;
   sourceText: string;

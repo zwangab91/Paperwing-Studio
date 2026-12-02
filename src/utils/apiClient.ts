@@ -5,11 +5,33 @@ import type {
   ReferenceMode,
   SceneMusicMood,
   StoryLanguage,
+  StoryProject,
   StoryScene,
   StyleProfile,
   VideoDurationMode,
   VoiceName,
 } from '../types/studio';
+
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, { method: 'GET', signal });
+  const rawText = await response.text();
+  let payload: unknown = null;
+  if (rawText.trim()) {
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      throw new Error(`Request failed with status ${response.status}`);
+    }
+  }
+  if (!response.ok) {
+    const errMsg =
+      payload && typeof payload === 'object' && 'error' in payload && typeof (payload as { error?: unknown }).error === 'string'
+        ? (payload as { error: string }).error
+        : `Request failed with status ${response.status}`;
+    throw new Error(errMsg);
+  }
+  return payload as T;
+}
 
 async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, {
@@ -19,10 +41,35 @@ async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Pr
     signal,
   });
 
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(payload?.error || `Request failed with status ${response.status}`);
+  const rawText = await response.text();
+  let payload: unknown = null;
+  if (rawText.trim()) {
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      if (!response.ok) {
+        throw new Error(`Request failed with status ${response.status}`);
+      }
+      throw new Error(
+        'Server returned an unexpected non-JSON response (the request may have timed out). Please try again.'
+      );
+    }
   }
+
+  if (!response.ok) {
+    const errMsg =
+      payload && typeof payload === 'object' && 'error' in payload && typeof (payload as { error?: unknown }).error === 'string'
+        ? (payload as { error: string }).error
+        : `Request failed with status ${response.status}`;
+    throw new Error(errMsg);
+  }
+
+  if (!payload || typeof payload !== 'object') {
+    throw new Error(
+      'Server returned an empty response (the request may have timed out). Please try again.'
+    );
+  }
+
   return payload as T;
 }
 
@@ -69,10 +116,319 @@ export function requestStoryboard(
     language: StoryLanguage;
     sourceText: string;
     useSearchGrounding?: boolean;
+    preserveLockedCast?: boolean;
+    lockedCharacters?: ExtractedCastCharacter[];
   },
   signal?: AbortSignal
 ) {
   return postJson<StoryboardApiResponse>('/api/pipeline/storyboard', params, signal);
+}
+
+export interface StudioArchiveSummary {
+  series: string;
+  project: string;
+  archiveKey: string;
+  publicBaseUrl: string;
+  title: string;
+  nativeTitle: string;
+  subtitle: string;
+  language: StoryLanguage;
+  activeAudioLocale: StoryLanguage;
+  availableLocales: StoryLanguage[];
+  sceneCount: number;
+  keyframesReady: number;
+  videosReady: number;
+  voicesReady: number;
+  characterCount: number;
+  characterSheetsReady: number;
+  coverImage?: string;
+  renders: Array<{ file: string; url: string; format: 'mp4' | 'webm' }>;
+  locked?: boolean;
+  historyCount?: number;
+  updatedAt: number;
+}
+
+export interface ArchiveHistoryTake {
+  historyRelPath: string;
+  activeRelPath: string;
+  version: string;
+  fileName: string;
+  department: string;
+  sizeBytes: number;
+  savedAt: number;
+  url: string;
+  mediaKind: 'image' | 'video' | 'audio' | 'text';
+}
+
+export interface CastLibraryEntry {
+  archiveKey: string;
+  series: string;
+  project: string;
+  title: string;
+  nativeTitle: string;
+  coverImage?: string;
+  styleProfile: StyleProfile;
+  characters: Array<{
+    id: string;
+    name: string;
+    role: string;
+    description: string;
+    referenceSheetImage?: string;
+  }>;
+  updatedAt: number;
+}
+
+export function requestListArchives(signal?: AbortSignal) {
+  return getJson<{ archives: StudioArchiveSummary[] }>('/api/archive/list', signal);
+}
+
+export function requestCastLibrary(signal?: AbortSignal) {
+  return getJson<{ entries: CastLibraryEntry[] }>('/api/archive/cast-library', signal);
+}
+
+export function requestLoadArchive(series: string, project: string, signal?: AbortSignal) {
+  const qs = new URLSearchParams({ series, project }).toString();
+  return getJson<{ project: StoryProject }>(`/api/archive/load?${qs}`, signal);
+}
+
+export function requestSaveArchive(
+  params: {
+    series: string;
+    projectSlug: string;
+    project: StoryProject;
+  },
+  signal?: AbortSignal
+) {
+  return postJson<{
+    series: string;
+    project: string;
+    archiveKey: string;
+    publicBaseUrl: string;
+    writtenFiles: number;
+    syncedAt: number;
+  }>('/api/archive/save', params, signal);
+}
+
+const ARCHIVE_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB chunks stay safely below Cloud Run's 32 MB request limit
+
+export async function requestUploadArchiveAsset(params: {
+  series: string;
+  projectSlug: string;
+  relPath: string;
+  blob: Blob;
+  signal?: AbortSignal;
+}): Promise<{ relPath: string; url: string }> {
+  const totalBytes = params.blob.size;
+  const totalChunks = Math.max(1, Math.ceil(totalBytes / ARCHIVE_UPLOAD_CHUNK_BYTES));
+  let lastResult: { relPath: string; url: string } | null = null;
+
+  for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+    const start = chunkIndex * ARCHIVE_UPLOAD_CHUNK_BYTES;
+    const end = Math.min(totalBytes, start + ARCHIVE_UPLOAD_CHUNK_BYTES);
+    const chunkBlob = totalChunks === 1 ? params.blob : params.blob.slice(start, end);
+
+    const qs = new URLSearchParams({
+      series: params.series,
+      project: params.projectSlug,
+      relPath: params.relPath,
+      chunkIndex: String(chunkIndex),
+      totalChunks: String(totalChunks),
+    }).toString();
+
+    let uploadedChunk: { relPath: string; url: string } | null = null;
+    const retryDelaysMs = [600, 1500, 3000];
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+      let response: Response;
+      try {
+        response = await fetch(`/api/archive/upload-asset?${qs}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: chunkBlob,
+          cache: 'no-store',
+          signal: params.signal,
+        });
+      } catch (networkErr) {
+        if (params.signal?.aborted) throw networkErr;
+        if (attempt < retryDelaysMs.length) {
+          await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+          continue;
+        }
+        throw new Error(
+          `Network error while uploading ${params.relPath}. Click Save to resume from this file.`
+        );
+      }
+
+      const rawText = await response.text();
+      let payload: unknown = null;
+      if (rawText.trim()) {
+        try {
+          payload = JSON.parse(rawText);
+        } catch {
+          payload = null;
+        }
+      }
+
+      const validResult =
+        response.ok &&
+        payload &&
+        typeof payload === 'object' &&
+        'url' in payload &&
+        typeof (payload as { url?: unknown }).url === 'string' &&
+        'relPath' in payload &&
+        typeof (payload as { relPath?: unknown }).relPath === 'string';
+
+      if (validResult) {
+        uploadedChunk = payload as { relPath: string; url: string };
+        break;
+      }
+
+      const isTransient = !response.ok
+        ? response.status === 429 ||
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504
+        : !payload;
+
+      if (attempt < retryDelaysMs.length && isTransient && !params.signal?.aborted) {
+        await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+        continue;
+      }
+
+      const contentType = response.headers.get('content-type') || 'unknown';
+      const errMsg =
+        payload &&
+        typeof payload === 'object' &&
+        'error' in payload &&
+        typeof (payload as { error?: unknown }).error === 'string'
+          ? (payload as { error: string }).error
+          : !response.ok
+            ? `Failed to upload ${params.relPath} (HTTP ${response.status}). Click Save to resume.`
+            : `Upload interrupted on ${params.relPath} (HTTP ${response.status}, ${contentType}). Click Save to resume.`;
+      throw new Error(errMsg);
+    }
+
+    if (!uploadedChunk) {
+      throw new Error(`Upload did not complete for ${params.relPath}. Click Save to resume.`);
+    }
+    lastResult = uploadedChunk;
+  }
+
+  if (!lastResult) {
+    throw new Error(`No upload result returned for ${params.relPath}.`);
+  }
+  return lastResult;
+}
+
+export async function requestSaveArchiveRender(params: {
+  series: string;
+  projectSlug: string;
+  locale: StoryLanguage;
+  format: 'mp4' | 'webm';
+  blob: Blob;
+}): Promise<{ file: string; url: string }> {
+  const file = `master_${params.locale === 'en' ? 'en' : 'zh'}.${params.format === 'webm' ? 'webm' : 'mp4'}`;
+  // Use chunked binary upload for renders over 12 MB so large films never hit HTTP 413
+  if (params.blob.size > 12 * 1024 * 1024) {
+    const uploaded = await requestUploadArchiveAsset({
+      series: params.series,
+      projectSlug: params.projectSlug,
+      relPath: `06_renders/${file}`,
+      blob: params.blob,
+    });
+    return { file, url: uploaded.url };
+  }
+
+  const qs = new URLSearchParams({
+    series: params.series,
+    project: params.projectSlug,
+    locale: params.locale,
+    format: params.format,
+  }).toString();
+  const response = await fetch(`/api/archive/save-render?${qs}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': params.format === 'mp4' ? 'video/mp4' : 'video/webm',
+    },
+    body: params.blob,
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(payload?.error || `Failed to save render (${response.status})`);
+  }
+  return payload as { file: string; url: string };
+}
+
+export function requestSetArchiveLock(
+  params: {
+    series: string;
+    projectSlug: string;
+    locked: boolean;
+  },
+  signal?: AbortSignal
+) {
+  return postJson<{
+    series: string;
+    project: string;
+    archiveKey: string;
+    locked: boolean;
+  }>('/api/archive/lock', params, signal);
+}
+
+export function requestArchiveHistory(series: string, project: string, signal?: AbortSignal) {
+  const qs = new URLSearchParams({ series, project }).toString();
+  return getJson<{
+    series: string;
+    project: string;
+    locked: boolean;
+    takes: ArchiveHistoryTake[];
+  }>(`/api/archive/history?${qs}`, signal);
+}
+
+export interface ArchiveFileHashEntry {
+  sha256: string;
+  sizeBytes: number;
+  url: string;
+}
+
+export function requestArchiveFileHashes(series: string, project: string, signal?: AbortSignal) {
+  const qs = new URLSearchParams({ series, project }).toString();
+  return getJson<{
+    series: string;
+    project: string;
+    hashes: Record<string, ArchiveFileHashEntry>;
+  }>(`/api/archive/hashes?${qs}`, signal);
+}
+
+export interface LocalArchiveExtraFile {
+  relPath: string;
+  sizeBytes: number;
+  sha256: string;
+  url: string;
+  mimeType: string;
+}
+
+export function requestArchiveExtraFiles(series: string, project: string, signal?: AbortSignal) {
+  const qs = new URLSearchParams({ series, project }).toString();
+  return getJson<{
+    series: string;
+    project: string;
+    files: LocalArchiveExtraFile[];
+  }>(`/api/archive/extra-files?${qs}`, signal);
+}
+
+export function requestRestoreArchiveTake(
+  params: {
+    series: string;
+    projectSlug: string;
+    historyRelPath: string;
+  },
+  signal?: AbortSignal
+) {
+  return postJson<{
+    activeRelPath: string;
+    restoredFrom: string;
+    url: string;
+  }>('/api/archive/restore-take', params, signal);
 }
 
 export function requestExtractCast(
@@ -282,11 +638,11 @@ export function computeTargetVideoDurationSec(
     }
   }
   if (scene.narrationDurationSec && scene.narrationDurationSec > 0) {
-    // Strictly single-shot 3s–15s Omni Flash clip with 0.25s pre-roll + live outgoing dissolve tail
-    return Math.max(3, Math.min(15, Math.ceil(scene.narrationDurationSec + 1.0)));
+    // Strictly single-shot 3s–15s Omni Flash clip covering narration + dissolve tail
+    return Math.max(3, Math.min(15, Math.ceil(scene.narrationDurationSec + 0.9)));
   }
   const estimated = estimateSpeechSeconds(scene.narrationText, language);
-  return Math.max(3, Math.min(15, Math.max(scene.durationSec || 6, estimated)));
+  return Math.max(3, Math.min(15, Math.ceil(Math.max(scene.durationSec || 6, estimated))));
 }
 
 export async function measureAudioDuration(dataUrl: string): Promise<number> {

@@ -182,65 +182,67 @@ export function StageAutoProduce({
 
       {/* Run Controls & Auto-Chosen Studio Settings */}
       <section className="rounded-xl border border-[#E4E1DA] bg-white divide-y divide-[#E4E1DA]">
-        <div className="p-5 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div className="space-y-1">
-            <div className="text-xs font-medium text-[#57534E]">Run Mode</div>
-            <div className="inline-flex rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] p-0.5">
-              <button
-                type="button"
-                disabled={isRunningThisProject}
-                onClick={() => setMode('smart-complete')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
-                  mode === 'smart-complete'
-                    ? 'bg-white text-[#18181B] shadow-2xs border border-[#E4E1DA]'
-                    : 'text-[#57534E] hover:text-[#18181B] border border-transparent'
-                }`}
-              >
-                Complete Missing Steps
-              </button>
-              <button
-                type="button"
-                disabled={isRunningThisProject}
-                onClick={() => setMode('fresh-rebuild')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
-                  mode === 'fresh-rebuild'
-                    ? 'bg-white text-[#18181B] shadow-2xs border border-[#E4E1DA]'
-                    : 'text-[#57534E] hover:text-[#18181B] border border-transparent'
-                }`}
-              >
-                Rebuild From Scratch
-              </button>
+        <div className="p-5 flex flex-col gap-4">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div className="space-y-1">
+              <div className="text-xs font-medium text-[#57534E]">Run Mode</div>
+              <div className="inline-flex rounded-lg border border-[#E4E1DA] bg-[#FAFAF8] p-0.5">
+                <button
+                  type="button"
+                  disabled={isRunningThisProject}
+                  onClick={() => setMode('smart-complete')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                    mode === 'smart-complete'
+                      ? 'bg-white text-[#18181B] shadow-2xs border border-[#E4E1DA]'
+                      : 'text-[#57534E] hover:text-[#18181B] border border-transparent'
+                  }`}
+                >
+                  Complete Missing Steps
+                </button>
+                <button
+                  type="button"
+                  disabled={isRunningThisProject}
+                  onClick={() => setMode('fresh-rebuild')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                    mode === 'fresh-rebuild'
+                      ? 'bg-white text-[#18181B] shadow-2xs border border-[#E4E1DA]'
+                      : 'text-[#57534E] hover:text-[#18181B] border border-transparent'
+                  }`}
+                >
+                  Rebuild From Scratch
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-5">
-            <label className="inline-flex items-center gap-2 text-xs text-[#18181B] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={autoParams.useSearchGrounding}
-                disabled={isRunningThisProject}
-                onChange={(e) =>
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    useSearchGrounding: e.target.checked,
-                    updatedAt: Date.now(),
-                  }))
-                }
-                className="h-3.5 w-3.5 rounded border-[#D6D3CD] accent-[#D63A2A] cursor-pointer"
-              />
-              <Globe className="h-3.5 w-3.5 text-[#57534E]" />
-              <span>Google Search grounding</span>
-            </label>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-5">
+              <label className="inline-flex items-center gap-2 text-xs text-[#18181B] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoParams.useSearchGrounding}
+                  disabled={isRunningThisProject}
+                  onChange={(e) =>
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      useSearchGrounding: e.target.checked,
+                      updatedAt: Date.now(),
+                    }))
+                  }
+                  className="h-3.5 w-3.5 rounded border-[#D6D3CD] accent-[#D63A2A] cursor-pointer"
+                />
+                <Globe className="h-3.5 w-3.5 text-[#57534E]" />
+                <span>Google Search grounding</span>
+              </label>
 
-            <label className="inline-flex items-center gap-2 text-xs text-[#18181B] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={openScreeningOnComplete}
-                onChange={(e) => onToggleOpenScreening(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-[#D6D3CD] accent-[#D63A2A] cursor-pointer"
-              />
-              <span>Open Screening Room when done</span>
-            </label>
+              <label className="inline-flex items-center gap-2 text-xs text-[#18181B] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={openScreeningOnComplete}
+                  onChange={(e) => onToggleOpenScreening(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-[#D6D3CD] accent-[#D63A2A] cursor-pointer"
+                />
+                <span>Open Screening Room when done</span>
+              </label>
+            </div>
           </div>
         </div>
 

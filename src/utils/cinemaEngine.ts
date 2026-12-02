@@ -58,7 +58,7 @@ export function getEffectiveSceneDuration(
 ): number {
   const closingTail = isFinalScene ? 0.45 : 0;
 
-  // Contiguous One-Take master beat: match the exact unbroken master audio span (zero pre-roll or artificial gap)
+  // Contiguous One-Take master beat: match the exact unbroken master audio span
   const masterSpan = getSceneOneTakeSpan(scene, masterNarrationTracks);
   if (masterSpan) {
     const spanDur = masterSpan.endSec - masterSpan.startSec + closingTail;
@@ -70,8 +70,7 @@ export function getEffectiveSceneDuration(
       ? scene.narrationDurationSec + NARRATION_PREROLL_SEC + closingTail
       : 0;
 
-  // When voiceover is recorded, let the voiceover drive the scene cut directly
-  // so there are no artificial 1-2s pauses or trailing silent video overhangs between scenes.
+  // When voiceover is recorded, let the voiceover drive the scene cut cleanly
   if (narrationEnd > 0) {
     return Math.max(2.5, Math.round(narrationEnd * 100) / 100);
   }
